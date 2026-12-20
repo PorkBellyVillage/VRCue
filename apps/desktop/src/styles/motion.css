@@ -1,0 +1,162 @@
+/* Shared motion for the workspace and form controls. */
+:root {
+  --indicator-time: 380ms;
+  --page-time: 245ms;
+  --row-hover: 165ms var(--ease);
+  --row-nudge: translateX(3px);
+  --cover-zoom: scale(1.045);
+  --page-ease: cubic-bezier(0.22, 0.74, 0.24, 1);
+  --control-snap: cubic-bezier(0.22, 1.4, 0.34, 1);
+  --view-motion: view-enter;
+  --rise: 7px;
+  --shift: 15px;
+}
+/* A single easing curve keeps the whole page on one timeline. */
+@keyframes view-enter {
+  from {
+    opacity: 0.48;
+    transform: translate3d(calc(var(--direction, 1) * var(--shift)), 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0.5;
+  }
+}
+@keyframes appear {
+  from {
+    opacity: 0.35;
+    translate: 0 var(--rise);
+  }
+}
+.view {
+  animation: var(--view-motion) var(--page-time) var(--page-ease) backwards;
+}
+.sliding {
+  position: relative;
+  isolation: isolate;
+}
+.sliding::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  width: var(--indicator-width);
+  transform: translateX(var(--indicator-x, 0));
+  transition:
+    transform var(--travel, var(--indicator-time)) var(--ease),
+    width var(--travel, var(--indicator-time)) var(--ease);
+  pointer-events: none;
+  z-index: -1;
+}
+.sliding button {
+  transition:
+    color 0.17s,
+    background-color 0.17s;
+}
+.sliding button:active:not(:disabled) {
+  transform: none;
+}
+.segment::before {
+  inset-block: 4px;
+  background: var(--raised);
+  border-radius: 6px;
+  box-shadow: var(--small-shadow);
+}
+.segment {
+  --travel: var(--duration);
+}
+.segment.range {
+  --travel: var(--indicator-time);
+}
+input[type='checkbox'] {
+  appearance: none;
+  background: var(--paper);
+  border: 1.5px solid var(--folder-ink);
+  border-radius: 4px;
+  display: inline-grid;
+  place-items: center;
+  transition:
+    background-color 155ms,
+    border-color 155ms,
+    box-shadow 155ms;
+}
+input[type='checkbox']:hover {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 3px var(--pale);
+}
+input[type='checkbox']:is(:checked, :indeterminate) {
+  background: var(--action);
+  border-color: var(--action);
+}
+input[type='checkbox']::after {
+  content: '';
+  width: 10px;
+  height: 8px;
+  background: var(--on-action);
+  clip-path: polygon(0 51%, 14% 33%, 39% 63%, 85% 1%, 100% 17%, 40% 100%);
+  opacity: 0;
+  transform: scale(0.4);
+  transition:
+    transform 150ms var(--ease),
+    opacity 120ms,
+    clip-path 165ms var(--ease);
+}
+input[type='checkbox']:is(:checked, :indeterminate)::after {
+  opacity: 1;
+  transform: none;
+  transition:
+    transform 250ms var(--control-snap),
+    opacity 120ms,
+    clip-path 165ms var(--ease);
+}
+input[type='checkbox']:indeterminate::after {
+  clip-path: polygon(6% 36%, 35% 36%, 50% 36%, 94% 36%, 94% 64%, 6% 64%);
+}
+:root[data-motion='reduce'] {
+  --view-motion: fade-in;
+  --page-time: 140ms;
+  --row-nudge: none;
+  --cover-zoom: none;
+  --rise: 0px;
+}
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] *::before,
+:root[data-motion='reduce'] *::after {
+  transition-property: opacity, color, background-color, border-color, box-shadow !important;
+}
+:root[data-motion='reduce'] button:active:not(:disabled) {
+  transform: none;
+  scale: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --view-motion: fade-in;
+    --page-time: 140ms;
+    --row-nudge: none;
+    --cover-zoom: none;
+    --rise: 0px;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-property: opacity, color, background-color, border-color, box-shadow !important;
+  }
+  button:active:not(:disabled) {
+    transform: none;
+    scale: none;
+  }
+}
+
+/* Decorative reveals never hide data when motion is disabled. */
+:root[data-motion='reduce'] :is(.scale i, .folder, .blocks, .xticks, .chart .series) {
+  animation: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.scale i, .folder, .blocks, .xticks, .chart .series) {
+    animation: none !important;
+  }
+}

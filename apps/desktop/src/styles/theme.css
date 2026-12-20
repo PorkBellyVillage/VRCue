@@ -1,0 +1,121 @@
+/* VRCue 主题。组件只使用语义变量，新配色覆盖这一处即可。 */
+:root {
+  color-scheme: light;
+  --paper: #fff;
+  --raised: #fff;
+  --ink: #101825;
+  --sub: #556378;
+  --muted: #607086;
+  --line: #e4e9f1;
+  --edge-line: #dce4ef;
+  --soft: #f3f6fa;
+  --track: #eaf0f6;
+  --table: #f7f9fc;
+  --blue: #154fff;
+  --action: #154fff;
+  --on-action: #fff;
+  --policy: #264ca7;
+  --ok: #0ba071;
+  --old: #ce861f;
+  --part: #8193ae;
+  --hold: #6589ce;
+  --folder: #f3f6fb;
+  --paper-tab: #dce5f3;
+  --folder-ink: #778ba7;
+  --grid: #e5ecf5;
+  --minor: #f2f5f9;
+  --check: #fff;
+  --video: #070b12;
+  --tip: #142035;
+  --on-tip: #f7faff;
+  --tip-hint: #b4d2ff;
+  --backdrop: #07132c66;
+  --layer-shadow: 0 10px 32px #10264822, 0 2px 6px #10264810;
+  --small-shadow: 0 1px 5px #14254725;
+  --shadow: #132a4d20;
+  --cover-fade: #061221ad;
+  --ease: cubic-bezier(0.19, 0.84, 0.21, 1);
+  --edge: clamp(24px, 4.5vw, 84px);
+  --sky: color-mix(in srgb, var(--blue) 37%, var(--paper));
+  --temp: color-mix(in srgb, var(--blue) 55%, var(--paper));
+  --pale: color-mix(in srgb, var(--blue) 8%, var(--paper));
+  --wash: color-mix(in srgb, var(--blue) 4%, var(--paper));
+  --original: color-mix(in srgb, var(--hold) 50%, var(--ink));
+  --connected: color-mix(in srgb, var(--ok) 70%, var(--ink));
+  --attention: color-mix(in srgb, var(--old) 65%, var(--ink));
+  --ok-bg: color-mix(in srgb, var(--ok) 13%, var(--paper));
+  --warm: color-mix(in srgb, var(--old) 12%, var(--paper));
+  --strong: color-mix(in srgb, var(--action) 82%, var(--ink));
+  --halo: color-mix(in srgb, var(--blue) 25%, transparent);
+  --wire: color-mix(in srgb, var(--blue) 68%, var(--paper));
+  --line-active: color-mix(in srgb, var(--blue) 67%, var(--line));
+  --duration: 340ms;
+}
+:root[data-tone='dark'] {
+  color-scheme: dark;
+  --paper: #11151c;
+  --raised: #293548;
+  --ink: #eef3fb;
+  --sub: #b4bdc9;
+  --muted: #9cacc1;
+  --line: #2a3442;
+  --edge-line: #354254;
+  --soft: #1c2330;
+  --track: #273141;
+  --table: #171e28;
+  --blue: #8eb4ff;
+  --action: #315fda;
+  --policy: #aac6ff;
+  --ok: #45d7a1;
+  --old: #efb25d;
+  --part: #94a3bd;
+  --hold: #86a8ea;
+  --folder: #1b2432;
+  --paper-tab: #314159;
+  --folder-ink: #91a7c7;
+  --minor: #171e29;
+  --grid: #273446;
+  --tip: #e0eafe;
+  --on-tip: #141e31;
+  --tip-hint: #304d89;
+  --backdrop: #020713ac;
+  --layer-shadow: 0 15px 48px #02050880, 0 2px 8px #0003;
+  --small-shadow: 0 1px 6px #02050b70;
+  --shadow: #0006;
+  --pale: color-mix(in srgb, var(--blue) 16%, var(--paper));
+  --wash: color-mix(in srgb, var(--blue) 9%, var(--paper));
+}
+@supports (color: AccentColor) {
+  :root {
+    --accent-fallback: AccentColor;
+  }
+}
+:root[data-accent='system'] {
+  --accent-source: var(--windows-accent, var(--accent-fallback, #2863df));
+  --blue: color-mix(in srgb, var(--accent-source) 66%, black);
+  --action: color-mix(in srgb, var(--accent-source) 64%, black);
+  --policy: var(--blue);
+}
+:root[data-tone='dark'][data-accent='system'] {
+  --blue: color-mix(in srgb, var(--accent-source) 50%, white);
+  --policy: var(--blue);
+}
+
+:root {
+  --danger: #bf3936;
+  --surface-hover: #f5f7fb;
+  --grayline: #e6eaf2;
+  --pending: #be790b;
+  --net: #7386aa;
+  --dialog: #fff;
+  --text-blue: #154fff;
+}
+:root[data-tone='dark'] {
+  --danger: #ff918a;
+  --surface-hover: #1b2330;
+  --grayline: #343f52;
+  --pending: #f0b765;
+  --net: #758aab;
+  --dialog: #181f2a;
+  --text-blue: #8eb4ff;
+}

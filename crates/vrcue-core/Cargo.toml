@@ -1,0 +1,36 @@
+[package]
+name = "vrcue-core"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[build-dependencies]
+serde_json = "1"
+
+[dependencies]
+vrcue-bridge = { path = "../vrcue-bridge" }
+anyhow = "1"
+async-stream = "0.3"
+axum = "0.8"
+bytes = "1"
+chrono = { version = "0.4", features = ["serde"] }
+futures-util = "0.3"
+hex = "0.4"
+parking_lot = "0.12"
+regex = "1"
+roxmltree = "0.21"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls","stream","socks","system-proxy","http2","json"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["full"] }
+tokio-util = { version = "0.7", features = ["io","rt"] }
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation","Win32_Networking_WinHttp","Win32_Security_Cryptography","Win32_System_Memory","Win32_System_Threading","Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,8 @@
+
+# <type>(<scope>): <用动词说明改动>
+# 例如 fix(core): 避免重播时重复下载同一分片
+# type  可用 feat fix perf refactor docs test build ci chore revert
+# scope 可用 desktop core bridge runtime extension i18n release，跨模块可省略
+#
+# 空一行后按需说明动机、影响和验证方式。有关联议题时写 Refs: #123
+# 不兼容变更在冒号前加 !，并用 BREAKING CHANGE: 说明迁移办法

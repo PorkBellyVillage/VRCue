@@ -1,0 +1,5 @@
+{
+ "extends":"@tsconfig/svelte/tsconfig.json",
+ "compilerOptions":{"resolveJsonModule":true,"moduleResolution":"bundler","target":"ES2022","verbatimModuleSyntax":true,"strict":true,"noEmit":true,"types":["vite/client"]},
+ "include":["src/**/*.ts","src/**/*.svelte"]
+}

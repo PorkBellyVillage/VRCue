@@ -1,0 +1,15 @@
+[workspace]
+members = ["crates/vrcue-core", "crates/vrcue-bridge", "crates/vrcue-runtime", "apps/desktop/src-tauri"]
+resolver = "2"
+
+[workspace.package]
+version = "0.3.12"
+edition = "2024"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 3
+strip = "symbols"
+codegen-units = 8

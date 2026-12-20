@@ -1,0 +1,22 @@
+[package]
+name = "vrcue-runtime"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[[bin]]
+name = "VRCueHost"
+path = "src/main.rs"
+
+[dependencies]
+vrcue-bridge = { path = "../vrcue-bridge" }
+vrcue-core = { path = "../vrcue-core" }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+parking_lot = "0.12"
+
+[[bin]]
+name = "VRCueBrowser"
+path = "src/browser.rs"

@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "VRCue YouTube",
+  "version": "0.3.8",
+  "description": "Connect your YouTube sign-in to your local VRCue.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAt/h6U/Tw2hC2dxyR3Egtq3Qns/TYKGFSTbQsi4z7bVAYOeuQYST9Baubmbqo0iKT4BInS1WxDYyCBF0/nNH10gw6PqorA8h640OKKywmm6rwLCnnuTuGw9Gcz8H2M+32Lgk8+ozGaMeo8NvpfS+tQl8JVx56GJwhFeQsPRRoxsq3RIuCcgetBECXZj2tiyMCK6mP/VRA/aMn7GkOOwnYIsdGx+/1f8LbLpqi/I0L9nbUf/HB8v2xdC1d3HTKxDRwNtKS5qlVYD05ApellKPaSUBuP5jVIk/MQHbTichLJKUuVVyCEFiIZMz4RzmEPgBXWvnkG2vvPtw8ibXGvEsJ0QIDAQAB",
+  "permissions": [
+    "cookies",
+    "nativeMessaging",
+    "storage",
+    "alarms"
+  ],
+  "host_permissions": [
+    "https://www.youtube.com/*",
+    "https://youtube.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_icon": "icon.png"
+  },
+  "icons": {
+    "128": "icon.png"
+  }
+}

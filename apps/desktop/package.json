@@ -1,0 +1,24 @@
+{
+  "name": "@vrcue/desktop",
+  "version": "0.3.12",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "check": "node ../../scripts/check-locales.mjs && svelte-check --tsconfig ./tsconfig.json",
+    "build": "npm run check && vite build"
+  },
+  "dependencies": {
+    "@lucide/svelte": "^0.544.0",
+    "@tauri-apps/api": "^2.8.0",
+    "shaka-player": "5.3.9",
+    "svelte": "^5.39.0"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^6.2.0",
+    "@tsconfig/svelte": "^5.0.5",
+    "svelte-check": "^4.3.0",
+    "typescript": "~5.9.2",
+    "vite": "^7.1.7"
+  }
+}

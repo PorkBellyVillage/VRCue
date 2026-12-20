@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100" role="img" aria-label="VRCue">
+<defs>
+<linearGradient id="body" gradientUnits="userSpaceOnUse" x1="21" y1="0" x2="70" y2="96">
+<stop offset="0" stop-color="#705CFF"/>
+<stop offset="0.3333333333333333" stop-color="#4B36DC"/>
+<stop offset="0.6666666666666666" stop-color="#3421A6"/>
+<stop offset="1" stop-color="#25167D"/>
+</linearGradient>
+<linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="10" y1="1" x2="80" y2="96">
+<stop offset="0" stop-color="#C9BBFF" stop-opacity="0.88"/>
+<stop offset="0.48" stop-color="#B09AFF" stop-opacity="0.24"/>
+<stop offset="1" stop-color="#BDA0FC" stop-opacity="0"/>
+</linearGradient>
+<linearGradient id="bead" gradientUnits="userSpaceOnUse" x1="74" y1="37" x2="82" y2="61">
+<stop offset="0" stop-color="#FFB36C"/>
+<stop offset="0.5" stop-color="#FF7031"/>
+<stop offset="1" stop-color="#FF4A23"/>
+</linearGradient>
+<linearGradient id="arc" gradientUnits="userSpaceOnUse" x1="13" y1="2" x2="63" y2="94">
+<stop offset="0" stop-color="#FFFFFF"/>
+<stop offset="0.5" stop-color="#FFFFFF"/>
+<stop offset="1" stop-color="#DEDFFF"/>
+</linearGradient>
+<filter id="lift" x="-60%" y="-70%" width="220%" height="260%" color-interpolation-filters="sRGB">
+<feGaussianBlur stdDeviation="3.8"/>
+</filter>
+</defs>
+<path fill="url(#body)" d="M50 3C74 3 82.4 3 90.1 10.1 97 17 97 26 97 50S97 82.8 90 89.9C82.9 97 74.4 97 50 97S17 97 10 90 3 74 3 50 3 17 10 10Q17.2 3 35 3Z" />
+<g transform="translate(1 1) scale(.98)">
+<path fill="none" d="M50 3C74 3 82.4 3 90.1 10.1 97 17 97 26 97 50S97 82.8 90 89.9C82.9 97 74.4 97 50 97S17 97 10 90 3 74 3 50 3 17 10 10Q17.2 3 35 3Z" stroke="url(#rim)" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g transform="translate(16.99 14.5) scale(.71)">
+<g opacity="0.48" filter="url(#lift)" transform="translate(0 4)">
+<path fill="#1A0569" d="M80.1 18.4A45.7 45.7 0 1 0 80.1 81.6L66.35 68.42A26.7 26.7 0 1 1 66.35 31.58Z" />
+</g>
+<path fill="url(#arc)" d="M80.1 18.4A45.7 45.7 0 1 0 80.1 81.6L66.35 68.42A26.7 26.7 0 1 1 66.35 31.58Z" />
+<circle cx="78" cy="50" r="13.6" fill="url(#bead)"/>
+<path fill="none" d="M68.3 44.9 Q73 35.1 83.3 40.2" stroke="#FFCA8D" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</svg>

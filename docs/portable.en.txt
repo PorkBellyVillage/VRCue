@@ -1,0 +1,79 @@
+VRCue 0.3.12  ·  Video cache for Windows x64
+
+Getting started
+
+1. Extract the entire folder to a writable local drive. Keep Tools next to VRCue.exe. Run VRCue.exe on Windows 10 or 11 with WebView2 installed.
+2. Close VRChat and other cache tools. On first launch VRCue verifies the official resolver, backs it up and connects automatically. If automatic maintenance is on, upgrading in the same folder also updates the bridge. Restoring the original turns off automatic connection. Choose Set up automatically in the welcome guide to configure the hosts mapping and Windows proxy exception. You can also skip this step and configure it later in Diagnostics.
+3. Downloads use the Windows proxy by default. You can also choose a manual HTTP or SOCKS5 proxy, or connect directly. Keep the local playback port separate from the download proxy.
+4. Play a video in a world. Check the playback log in Settings for actual data served to VRChat. By default, VRCue schedules all distinct videos identified in new public queue messages and respects your download limits. Ordinary playback markers identify the source only.
+5. You can add a direct media or YouTube link in Overview. Open its details to preview the file or copy a local playback URL. These URLs expire after 30 minutes of inactivity. Keep them private.
+
+Playback decoders
+
+VRCue checks Windows decoders in the background on every launch, including tray startup. Caching and playback requests remain available. By default, WinGet waits 10 seconds after the check, then installs missing free VP9, AV1, MPEG-2 and Web Media Extensions (Ogg Vorbis) from Microsoft Store. This accepts the source and extension agreements. Windows manages these extensions separately from the portable folder.
+
+Open Connection diagnostics → Playback decoders. Cancel this run stops the current installation command and clears the queue. The Store may finish work it already accepted. Turn off Install at startup to keep checks and install manually. To opt out before first launch, create an empty Data\CodecAutoInstall.disabled file. If WinGet is unavailable or installation fails, click the affected entry to open the Store.
+
+Missing HEVC and AC-3 decoders use the OEM Store editions. Microsoft Store CLI checks device and account eligibility during installation. If unavailable, VRCue tries WinGet. Failed entries link to the Store. If H.264 or AAC is missing on Windows N, check the Media Feature Pack. Check again after installation and restart the player if necessary. Actual playback depends on the player and media.
+
+Recent alerts
+
+Warnings and errors appear on the current page. Open the bell or counter in the header to review the latest 100 alerts from the last 24 hours. Amber indicates a warning and red indicates an error. Repeated alerts show a count and the latest time. Filter by level, view the matching logs, or open YouTube sign-in settings from a YouTube alert.
+
+Playback
+
+Connecting replaces yt-dlp.exe in the current user's VRChat Tools directory. The installer verifies the original's signature and product information and archives recognized third-party stubs separately. It preserves any existing .bkp file. VRChat recommends using its original resolver. Open Connection diagnostics from the header. The installed bridge is read-only. Diagnostics shows its protection status and the original resolver version. This can interfere with game updates. With automatic reconnection enabled, the running desktop waits for the game to close before verifying, preserving and reconnecting a new official resolver. If the game overwrites it during startup, that session uses the original.
+
+When the player uses the resolver and accepts local URLs, VRCue serves a cached video or starts downloading it as the player reads. Playback, seeking and previews share one transfer per video version. Common HTTP(S) files and supported clear HLS and DASH video on demand can be cached. Domain restrictions, live or protected manifests and failed probes use the original resolver. Some players fetch media directly. Source availability and player codec support still apply.
+
+New sources are listed in Sources. Unclassified videos default to 24 hours of retention after a player reads them. Group domains in bulk or choose a rule. Record-only sources use the original resolver. Change existing retention in video details. In Logs, filter, pause, copy or export entries as TXT or JSONL.
+
+Playback prefers 127.0.0.1 or an allowed localhost. Maintain direct playback adds only localhost.youtube.com to your Windows proxy exceptions. If no local mapping exists, Windows asks for administrator approval before this third-party hostname is mapped to 127.0.0.1 for all apps on the computer. Existing entries are preserved. Conflicts block setup. The tray may repair the exception, but changing hosts again requires explicit approval. The compatibility address is limited to permitted public media. Proxy scripts or player-specific routes can affect playback.
+
+Choose a sign-in method in Settings → YouTube sign-in.
+
+The browser extension supports Edge and Chrome. Enable the connection, open edge://extensions or chrome://extensions, enable Developer mode and Load unpacked from Extensions/YouTube. Sign in to YouTube and select Connect VRCue in the extension. Cookie changes sync automatically while the browser is running. The extension is bundled and has not been published in an extension store.
+
+Web sign-in connects VRCue's own WebView2 session to the downloader and local VRChat playback. It synchronizes before resolution and closes the window after successful connection. Expired sessions trigger a refresh attempt and a sign-in prompt when needed. Test-YouTube.cmd opens the same integrated window.
+
+Manual import accepts Netscape files and Cookie request-header values. Sign in to youtube.com, press F12, open Network and reload. Select the www.youtube.com document request, open Headers → Request Headers, copy the complete cookie value and paste it into VRCue. Keep it private. Manual imports can be enabled for local VRChat playback in Settings.
+
+Removing access stops future synchronization. Local credentials use Windows account protection and temporary files are cleaned up after resolution.
+
+Connection check
+
+While VRCue is running, open PowerShell in the portable folder and run .\Tools\VRCueBridge.exe check. OK confirms that the game-side bridge can reach the cache service. This check is entirely local.
+
+Exit and recovery
+
+To update the original, close the game. Choose Connection diagnostics → Update original → Restore temporarily. Keep VRCue running, launch VRChat once and exit. This session uses the writable original so VRChat can check for updates. VRCue verifies and saves any new version, keeps the previous backup and reconnects with read-only protection even if nothing changed. If VRCue was closed during the session, choose Finish update after exiting VRChat. If startup or playback fails, exit the game and restore the original.
+
+New PyPyDance, WannaDance and DuDuFit videos are kept by default. YouTube videos default to seven days. Existing files retain their previous expiry. Preloading requires a queue entry in the room log before playback.
+
+Closing the window normally leaves VRCue in the tray. When the application is unavailable, new requests go to the verified original. Existing transfers can finish after you exit the tray. After the game closes, the idle worker releases its port following a short grace period for range requests. If the worker stops, a running desktop will try to restart it. An interrupted connection needs a player retry or a new playback request.
+
+To clear read-only protection and restore the writable original, close VRChat and other cache tools and choose Restore in the VRChat section of Settings. If the desktop cannot open, run these commands from the portable folder in PowerShell.
+
+.\Tools\VRCueBridge.exe status
+.\Tools\VRCueBridge.exe restore
+
+Diagnostics keeps your choices as a draft when you leave the page. Use the main button to confirm or Cancel to discard changes.
+
+Cache management
+
+New transfers reclaim only the space needed, removing temporary entries first, then persistent ones. Within each group, the oldest playback comes first. Unplayed videos use their creation date. Active readers, writers and queued jobs are protected. Reducing the limit can trigger the same cleanup. Automatic expiry is separate.
+
+In Cache files, Clean invalid cache scans the entire library for missing or damaged items. Manage cache lets you select individual items or whole pages and confirm deletion. Changing filters clears the selection. Moving a domain moves its files and preserves their existing retention periods.
+
+Upgrade in the original folder. Separate portable folders have independent settings and caches.
+
+Restoring turns off maintenance and removes only the network entries VRCue added. Restore before moving or uninstalling. To upgrade, stop playback, exit from the tray, wait for VRCueHost.exe to exit, then replace the release files. Keep your data. Reconnect from the new location after a move. Share only the clean distribution ZIP.
+
+Cache / Group / Persistent, Temporary, Incomplete     Videos and partial downloads
+Renaming a group keeps its folder. Moving a domain moves indexed files after readers and writers finish. Existing retention periods remain unchanged.
+Data                                 Preferences, index, sources, covers and optional sign-in data
+Logs and Exports                     Rotating logs and user exports
+Runtime                              WebView2, playback recovery and temporary resolver data
+Tools and Licenses                   Worker, bridge, extraction tools and notices
+
+These folders default to the directory containing VRCue.exe. A custom cache location applies to future tasks. The game-side bridge and verified original remain in VRChat's Tools folder so the original can run even if the portable drive is offline.

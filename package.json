@@ -1,0 +1,32 @@
+{
+  "name": "vrcue-workspace",
+  "private": true,
+  "workspaces": [
+    "apps/desktop"
+  ],
+  "scripts": {
+    "dev": "npm run dev -w @vrcue/desktop",
+    "check:locales": "node scripts/check-locales.mjs",
+    "check": "npm run check -w @vrcue/desktop",
+    "build": "npm run build -w @vrcue/desktop",
+    "desktop": "npm run build && cargo build --bin VRCueHost --bin VRCueBridge && cargo run --bin VRCue",
+    "test": "cargo test --locked --workspace && npm run check",
+    "icons": "node scripts/release/icons.mjs",
+    "screenshots": "npm run build && node scripts/qa/screenshots.mjs",
+    "release": "npm run icons && npm run tools && npm run build && node scripts/release/build.mjs && node scripts/release/package.mjs",
+    "check:resolver-ui": "node scripts/qa/resolver.mjs",
+    "check:bridge": "node scripts/qa/bridge.mjs",
+    "check:desktop": "node scripts/check-desktop.mjs",
+    "format": "cargo fmt --all && prettier --write apps/desktop/src locales scripts/**/*.mjs scripts/*.mjs",
+    "format:check": "cargo fmt --all -- --check && prettier --check apps/desktop/src locales scripts/**/*.mjs scripts/*.mjs",
+    "lint": "cargo clippy --locked --workspace --all-targets -- -D warnings && npm run check",
+    "tools": "node scripts/release/prepare-tools.mjs"
+  },
+  "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
+    "fflate": "^0.8.2",
+    "playwright-core": "^1.62.1",
+    "prettier": "^3.10.3",
+    "prettier-plugin-svelte": "^3.5.2"
+  }
+}

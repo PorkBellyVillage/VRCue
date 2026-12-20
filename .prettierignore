@@ -1,0 +1,7 @@
+node_modules
+target
+dist
+out
+design
+apps/desktop/src/assets
+apps/desktop/src-tauri/gen

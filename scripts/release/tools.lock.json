@@ -1,0 +1,30 @@
+[
+  {
+    "name": "yt-dlp.exe",
+    "version": "2026.12.12",
+    "url": "https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
+    "sha256": "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6",
+    "output": "Tools/yt-dlp.exe"
+  },
+  {
+    "name": "deno.zip",
+    "version": "2.9.9",
+    "url": "https://github.com/denoland/deno/releases/download/v2.9.9/deno-x86_64-pc-windows-msvc.zip",
+    "sha256": "efdeb5d780faba02b4af2dddaaae6b360c188f97f0e43774df56e0240b7aeade",
+    "extract": "deno.exe",
+    "extractedSha256": "0c4af03c7512cd49fb3133539a75d4df13359ea4dc60fbf0029c8303ec061b88",
+    "output": "Tools/deno.exe"
+  },
+  {
+    "name": "deno-LICENSE.md",
+    "url": "https://raw.githubusercontent.com/denoland/deno/v2.9.9/LICENSE.md",
+    "sha256": "f62497fffecc0852960c8d3e6934b9db86d16396e9b604072e923892cae3a588",
+    "output": "Licenses/deno-LICENSE.md"
+  },
+  {
+    "name": "GPL-3.0.txt",
+    "url": "https://www.gnu.org/licenses/gpl-3.0.txt",
+    "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
+    "output": "Licenses/GPL-3.0.txt"
+  }
+]

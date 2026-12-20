@@ -1,0 +1,113 @@
+/* Feature-local styles shared by both settings columns. */
+.settings {
+  .connection {
+    background: var(--soft);
+    border-radius: 10px;
+    padding: 12px 15px;
+    margin-top: 12px;
+    font-size: 13px;
+  }
+  .connection .spread {
+    min-height: 28px;
+    padding-block: 4px;
+  }
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: clamp(35px, 6vw, 104px);
+    border-top: 1px solid var(--line);
+    padding-bottom: 18px;
+  }
+  section {
+    padding: 21px 0;
+    border-bottom: 1px solid var(--line);
+  }
+  section:last-child {
+    border-bottom: 0;
+  }
+  h2 {
+    margin-bottom: 16px;
+  }
+  .spread {
+    min-height: 44px;
+    margin: 9px 0;
+    gap: 15px;
+  }
+  section > .spread:last-child {
+    margin-bottom: 0;
+  }
+  small {
+    display: block;
+    font-size: 12px;
+    line-height: 1.75;
+    margin-top: 3px;
+  }
+  .segment + small,
+  .manual + small,
+  .row + small {
+    margin-top: 8px;
+  }
+  .budget {
+    font-size: 13px;
+    border-radius: 6px;
+    padding: 9px 12px;
+    color: var(--policy);
+    background: var(--pale);
+  }
+  .label {
+    margin-bottom: 8px;
+  }
+  .language {
+    width: min(230px, 65%);
+  }
+  .unit {
+    padding-right: 10px;
+    border-radius: 7px;
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 13px;
+    color: var(--sub);
+    background: var(--soft);
+  }
+  .unit input[type='number'] {
+    background: none;
+    border: none;
+    color: var(--ink);
+    font-size: 14px;
+    width: 71px;
+    text-align: right;
+    padding: 8px;
+  }
+  .unit input::-webkit-inner-spin-button {
+    appearance: none;
+  }
+  input.port {
+    flex: none;
+  }
+  input.port,
+  .manual input:last-child {
+    width: 112px;
+  }
+  .manual {
+    margin-top: 12px;
+  }
+  .manual input:last-child {
+    min-width: 80px;
+  }
+  .page-head {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    background: var(--paper);
+  }
+  @media (max-width: 875px) {
+    .grid {
+      grid-template-columns: 1fr;
+    }
+    .page-head {
+      position: static;
+    }
+  }
+}

@@ -1,0 +1,74 @@
+{
+  "version": 2,
+  "match": "original_request_host",
+  "order": [
+    "exact_host",
+    "group",
+    "default"
+  ],
+  "unknown": {
+    "recordDomain": true,
+    "prefetch": false,
+    "retention": {
+      "mode": "ttl",
+      "hours": 24
+    }
+  },
+  "cleanup": {
+    "clock": "last_played_or_created",
+    "protectActive": true,
+    "protectPersistent": true,
+    "keepDomainHistory": true,
+    "sharedFiles": "retain_until_all_references_expire"
+  },
+  "groups": [
+    {
+      "key": "pypy",
+      "label": "PyPyDance",
+      "hosts": [
+        "api.pypy.dance",
+        "jd.pypy.moe"
+      ],
+      "retention": {
+        "mode": "keep"
+      }
+    },
+    {
+      "key": "wanna",
+      "label": "WannaDance",
+      "hosts": [
+        "api.udon.dance",
+        "api.wannadance.online"
+      ],
+      "retention": {
+        "mode": "keep"
+      }
+    },
+    {
+      "key": "dudufit",
+      "label": "DuDuFit",
+      "hosts": [
+        "api.dudufit.dance"
+      ],
+      "retention": {
+        "mode": "keep"
+      }
+    },
+    {
+      "key": "yt",
+      "label": "YouTube",
+      "hosts": [
+        "www.youtube.com",
+        "youtu.be",
+        "youtube.com",
+        "music.youtube.com",
+        "m.youtube.com"
+      ],
+      "retention": {
+        "mode": "ttl",
+        "hours": 168
+      }
+    }
+  ],
+  "overrides": []
+}
