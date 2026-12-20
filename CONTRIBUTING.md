@@ -40,8 +40,9 @@ chore(release): v0.3.13
 | --- | --- |
 | Git 标签 | `v0.3.13` |
 | Release 标题 | `VRCue v0.3.13` |
+| Windows x64 安装程序 | `VRCue-0.3.13-windows-x64-setup.exe` |
 | Windows x64 便携包 | `VRCue-0.3.13-windows-x64.zip` |
-| 校验文件 | `VRCue-0.3.13-windows-x64.zip.sha256` |
+| 校验文件 | 在两个附件名后分别加上 `.sha256` |
 
 1. 同步 [Cargo.toml](Cargo.toml)、[桌面 package.json](apps/desktop/package.json) 和 [tauri.conf.json](apps/desktop/src-tauri/tauri.conf.json) 的版本号，更新[中文说明](docs/portable.txt)和[英文说明](docs/portable.en.txt)的首行。检查并更新 Cargo 和 npm 锁文件。工具版本有变化时核对[随附组件说明](docs/third-party.md)。
 2. 用 `chore(release): vX.Y.Z` 提交版本变更。在 Windows x64 上从干净的工作区依次运行以下命令。
@@ -55,11 +56,11 @@ chore(release): v0.3.13
    npm.cmd run release
    ```
 
-3. 退出本机 VRCue 后运行 `npm.cmd run check:desktop` 检查新 ZIP。改动游戏接入时按[开发指南](docs/development.md)补测接入与还原。记录实际验证范围和已知限制。
+3. 退出本机 VRCue 后运行 `npm.cmd run check:desktop` 检查新 ZIP。在独立环境验证安装程序的目录选择、覆盖升级、卸载保留数据及删除数据。改动游戏接入时按[开发指南](docs/development.md)补测接入与还原。记录实际验证范围和已知限制。
 4. 确认构建未留下意外源码改动，在通过验证的提交上创建带注释的版本标签，例如 `git tag -a v0.3.13 -m "VRCue v0.3.13"`。已发布的标签保持不变。
 5. 复制 `out/VRCue-X.Y.Z-release.template.md` 作为发布正文。打包会根据[模板](scripts/release/notes.md)填入版本号、文件名和 SHA-256。写明用户可见的变化、升级事项和已知问题，删除空项。重新打包后使用新生成的校验值。
-6. 附件只上传本次构建的 ZIP 和对应的 `.zip.sha256`。发布前核对标签、正文和附件版本。不要上传解压后运行过的目录。
+6. 将安装程序、便携 ZIP 和各自的 `.sha256` 文件上传到草稿，核对标签、正文和附件版本。不要上传解压后运行过的目录。
 
-桌面端匿名读取 `PorkBellyVillage/VRCue` 的 [最新正式版](https://github.com/PorkBellyVillage/VRCue/releases/latest)。仓库公开后，将两个附件都上传到草稿，确认标签为 `vX.Y.Z` 且高于已发布版本，再发布为 Latest。预发布版不参与更新。旧版未带更新功能的用户需要先手动升级一次。
+桌面端匿名读取 `PorkBellyVillage/VRCue` 的 [最新正式版](https://github.com/PorkBellyVillage/VRCue/releases/latest)。安装版和便携版的应用内更新都依赖 ZIP 和 `.zip.sha256`。确认标签为 `vX.Y.Z` 且高于已发布版本，再发布为 Latest。预发布版不参与更新。旧版未带更新功能的用户需要先手动升级一次。
 
 打包和更新共用[便携文件清单](scripts/release/portable-files.txt)。变更文件名或目录布局时，先验证旧更新程序的兼容性。旧客户端会拒绝清单不一致的包，这类发布须在说明中提示手动升级。

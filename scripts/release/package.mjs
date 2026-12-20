@@ -5,6 +5,7 @@ import { createHash } from 'node:crypto'
 import { zipSync, unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
 import { notices } from './licenses.mjs'
+import { writeTemplate } from './notes.mjs'
 
 process.chdir(fileURLToPath(new URL('../..', import.meta.url)))
 const read = (file) => fs.readFileSync(file)
@@ -136,13 +137,7 @@ for (const [name, data] of files) {
   if (!archiveOnly) assert.equal(sha(read(path.join(target, name))), sha(data))
 }
 fs.writeFileSync(dest + '.sha256', digest + '  ' + filename + '\n')
-const notes = read('scripts/release/notes.md')
-  .toString('utf8')
-  .replaceAll('{{version}}', version)
-  .replaceAll('{{archive}}', filename)
-  .replaceAll('{{sha256}}', digest)
-const template = path.join('out', 'VRCue-' + version + '-release.template.md')
-fs.writeFileSync(template, notes)
+const template = writeTemplate(version, filename, digest)
 console.log(
   'Verified ' + files.size + ' files in ' + dest + ', ' + (zip.length / 1048576).toFixed(1) + ' MiB',
 )

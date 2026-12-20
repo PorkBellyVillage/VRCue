@@ -113,7 +113,9 @@ npm.cmd run desktop
 | `cargo test --locked -p vrcue-desktop public_metadata -- --ignored --nocapture` | 通过系统代理匿名检查 GitHub 正式版。仅请求发布信息，不下载更新包 |
 | `npm.cmd run lint` | 全工作区 Clippy，警告视为错误，然后检查前端 |
 | `npm.cmd run format` / `npm.cmd run format:check` | Rustfmt 和 Prettier 格式化或只检验 |
-| `npm.cmd run release` | 根据固定哈希下载或复用工具，构建 EXE，校验 ZIP，生成 SHA-256 文件与发布说明模板 |
+| `npm.cmd run release` | 根据固定哈希下载或复用工具，构建便携 ZIP 和 Windows 安装程序，生成各自的 SHA-256 文件与发布说明模板 |
+| `npm.cmd run installer` | 从已校验的当前版本 ZIP 单独生成安装程序。工具已缓存时可加 `-- --offline` |
+| `.\scripts\qa\installer.ps1` | 在没有 VRCue 安装记录或快捷方式的 Windows 测试账户下运行。检查目录保护、安装、文件占用、覆盖升级、静默卸载保留数据和重装，会临时注册卸载项和快捷方式，不启动 VRCue |
 | `npm.cmd run check:desktop` | 校验 ZIP 摘要，在 `target/qa/` 下解包、启动并操作独立测试实例。用户实例运行中会拒绝启动 |
 | `npm.cmd run check:bridge` | 启动临时配置与模拟源，核对验签、迁移、并发、界面和服务崩溃、接续与还原。先构建 release，退出用户实例、VRChat 和旧工具。需要本机官方原版 .bkp 或指定 VRCUE_SIGNED_FIXTURE，所有写入限定在测试配置内 |
 | `node scripts/qa/bridge.mjs --low-integrity` | 在当前用户的 LocalLow 下创建一个独立临时配置，验证低完整性解析器的实际连接、离线回退、崩溃恢复及还原。测试完成后清理该临时配置。游戏目录和现有文件的访问权限保持原样 |
@@ -124,6 +126,8 @@ npm.cmd run desktop
 | `cargo test --locked -p vrcue-core --lib probes:: -- --ignored --nocapture` | 可选的联网检查，使用系统代理和匿名解析器。外部播放权限会影响结果 |
 
 发行构建先构建接入程序，再把它的 SHA-256 编入桌面程序。默认的开发构建不包含这项发行指纹，使用手动接入。已有依赖和前端资源时，可以用 `node scripts/release/build.mjs --offline` 离线构建。打包时会校验桌面程序和接入程序是否匹配。`node scripts/release/package.mjs --archive-only` 只生成归档、校验文件和发布说明模板，保留正在使用的 `out/VRCue/`。`--versioned` 会生成单独的便携目录，用于隔离测试。
+
+[安装程序](../scripts/release/VRCue.iss)使用 Inno Setup。构建脚本将编译器和中文翻译缓存到 `target/installer-tools/`，校验哈希后在临时目录中编译。默认安装在当前用户的 `%LOCALAPPDATA%\Programs\VRCue`，首次安装可选择其他可写目录。升级沿用原目录并保留数据。卸载前请先在应用中还原 VRChat 接入。交互卸载可选择保留数据或确认删除安装目录下的 `Data`、`Cache`、`Logs`、`Runtime`。静默卸载保留数据。两种方式都保留导出文件和目录外的缓存。
 
 验证跨版本自动接入时，用 `VRCUE_SIGNED_FIXTURE` 指定原版签名文件，在 `out/` 放入原始的 `VRCue-0.3.6-windows-x64.zip`，运行 `node scripts/qa/auto-connect.mjs`。脚本会核对旧包摘要，在一次性配置中检查升级、还原、拒绝错误版本和首次接入。
 

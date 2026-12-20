@@ -17,7 +17,9 @@ fn release() -> serde_json::Value {
         "tag_name": "v0.10.0", "body": "Release notes", "prerelease": false, "draft": false,
         "assets": [
             {"name":"VRCue-0.10.0-windows-x64.zip", "state":"uploaded", "size":1000},
-            {"name":"VRCue-0.10.0-windows-x64.zip.sha256", "state":"uploaded", "size":100}
+            {"name":"VRCue-0.10.0-windows-x64.zip.sha256", "state":"uploaded", "size":100},
+            {"name":"VRCue-0.10.0-windows-x64-setup.exe", "state":"uploaded", "size":800},
+            {"name":"VRCue-0.10.0-windows-x64-setup.exe.sha256", "state":"uploaded", "size":120}
         ]
     })
 }
@@ -27,6 +29,7 @@ fn compares_numeric_versions_and_never_downgrades() {
     let bytes = release().to_string();
     let pkg = select(bytes.as_bytes(), "0.9.9").unwrap().unwrap();
     assert_eq!(pkg.version, "0.10.0");
+    assert_eq!(pkg.size, 1000);
     assert_eq!(pkg.notes, "Release notes");
     for current in ["0.10.0", "0.10.1", "1.0.0"] {
         assert!(select(bytes.as_bytes(), current).unwrap().is_none());

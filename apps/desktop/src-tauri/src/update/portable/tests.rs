@@ -6,6 +6,8 @@ fn installation() -> TempDir {
     for name in [
         APP,
         "Tools/VRCueHost.exe",
+        "unins000.exe",
+        "unins000.dat",
         "Tools/custom",
         "Cache/video",
         "Data/VRCue.sqlite3",
@@ -33,6 +35,8 @@ fn archive(extra: Option<&str>) -> fs::File {
 
 fn verify_preserved(root: &Path) {
     for name in [
+        "unins000.exe",
+        "unins000.dat",
         "Tools/custom",
         "Cache/video",
         "Data/VRCue.sqlite3",
