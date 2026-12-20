@@ -23,7 +23,7 @@ feat(desktop): 支持按来源批量调整缓存期限
 fix(core): 避免重播时重复下载同一分片
 test(bridge): 覆盖原版解析器还原失败的场景
 docs: 补充便携版升级步骤
-chore(release): v0.3.12
+chore(release): v0.3.13
 ```
 
 - 功能、修复和性能优化分别用 `feat`、`fix`、`perf`。其他常用类型有 `refactor`、`docs`、`test`、`build`、`ci`、`chore`、`revert`。
@@ -34,14 +34,14 @@ chore(release): v0.3.12
 
 ## Release
 
-版本采用 `X.Y.Z`。不兼容变更升主版本，兼容的新功能升次版本，兼容的修复升补丁版本。以下用 `0.3.12` 示范命名。
+版本采用 `X.Y.Z`。不兼容变更升主版本，兼容的新功能升次版本，兼容的修复升补丁版本。以下用 `0.3.13` 示范命名。
 
 | 项目 | 格式示例 |
 | --- | --- |
-| Git 标签 | `v0.3.12` |
-| Release 标题 | `VRCue v0.3.12` |
-| Windows x64 便携包 | `VRCue-0.3.12-windows-x64.zip` |
-| 校验文件 | `VRCue-0.3.12-windows-x64.zip.sha256` |
+| Git 标签 | `v0.3.13` |
+| Release 标题 | `VRCue v0.3.13` |
+| Windows x64 便携包 | `VRCue-0.3.13-windows-x64.zip` |
+| 校验文件 | `VRCue-0.3.13-windows-x64.zip.sha256` |
 
 1. 同步 [Cargo.toml](Cargo.toml)、[桌面 package.json](apps/desktop/package.json) 和 [tauri.conf.json](apps/desktop/src-tauri/tauri.conf.json) 的版本号，更新[中文说明](docs/portable.txt)和[英文说明](docs/portable.en.txt)的首行。检查并更新 Cargo 和 npm 锁文件。工具版本有变化时核对[随附组件说明](docs/third-party.md)。
 2. 用 `chore(release): vX.Y.Z` 提交版本变更。在 Windows x64 上从干净的工作区依次运行以下命令。
@@ -56,7 +56,7 @@ chore(release): v0.3.12
    ```
 
 3. 退出本机 VRCue 后运行 `npm.cmd run check:desktop` 检查新 ZIP。改动游戏接入时按[开发指南](docs/development.md)补测接入与还原。记录实际验证范围和已知限制。
-4. 确认构建未留下意外源码改动，在通过验证的提交上创建带注释的版本标签，例如 `git tag -a v0.3.12 -m "VRCue v0.3.12"`。已发布的标签保持不变。
+4. 确认构建未留下意外源码改动，在通过验证的提交上创建带注释的版本标签，例如 `git tag -a v0.3.13 -m "VRCue v0.3.13"`。已发布的标签保持不变。
 5. 复制 `out/VRCue-X.Y.Z-release.template.md` 作为发布正文。打包会根据[模板](scripts/release/notes.md)填入版本号、文件名和 SHA-256。写明用户可见的变化、升级事项和已知问题，删除空项。重新打包后使用新生成的校验值。
 6. 附件只上传本次构建的 ZIP 和对应的 `.zip.sha256`。发布前核对标签、正文和附件版本。不要上传解压后运行过的目录。
 

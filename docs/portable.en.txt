@@ -1,4 +1,4 @@
-VRCue 0.3.12  ·  Video cache for Windows x64
+VRCue 0.3.13  ·  Video cache for Windows x64
 
 Getting started
 
