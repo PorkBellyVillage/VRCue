@@ -184,6 +184,7 @@ db.exec('PRAGMA user_version=1')
 db.prepare("INSERT INTO config VALUES ('prefs',?)").run(
   JSON.stringify({
     watch: false,
+    checkUpdates: false,
     preload: true,
     proxy: field ? 'system' : 'manual',
     host: '127.0.0.1',

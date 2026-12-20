@@ -18,3 +18,4 @@ mod observer;
 #[cfg(test)]
 mod probes;
 pub use engine::{Core, views, views::LibraryQuery};
+pub use network::route as proxy_route;

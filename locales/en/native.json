@@ -220,6 +220,8 @@
   "source_decrypt": "Use the Windows account that originally saved this link",
   "speed_range": "Set the speed limit to 0 or at least 0.1 MB/s",
   "startup_failed": "VRCue failed to start\n\n{reason}\n\nCheck that the app folder is writable and Microsoft Edge WebView2 Runtime is installed.",
+  "update_failed": "VRCue could not finish updating. Close VRChat and any apps using the portable files, then try again.",
+  "update_recovery": "VRCue could not restore every file. Close VRCue and extract a fresh release over the app folder. The backup is in the following folder.",
   "stop_playback": "Stop playback before changing this task",
   "store_id": "Invalid cache index ID",
   "store_invalid": "Invalid source records. Restore the Data folder.",

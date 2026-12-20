@@ -152,7 +152,7 @@ pub fn available_bytes(dir: &Path) -> Option<u64> {
     None
 }
 
-pub(crate) fn ensure_regular_dir(path: &Path) -> Result<()> {
+pub fn ensure_regular_dir(path: &Path) -> Result<()> {
     if let Ok(meta) = fs::symlink_metadata(path) {
         ensure!(meta.is_dir() && !meta.is_symlink(), text::category_exists());
         #[cfg(windows)]

@@ -105,6 +105,12 @@ files.set(
 
 // Build from this map only. A second release must never collect someone's
 // database, exported logs or cache, even when out/VRCue is already in use.
+const allowed = read('scripts/release/portable-files.txt').toString('utf8').trim().split(/\r?\n/)
+assert.deepEqual(
+  [...files.keys()].sort(),
+  allowed.sort(),
+  'Check compatibility with the portable updater',
+)
 const archive = Object.create(null)
 for (const [name, data] of files) {
   assert(!path.isAbsolute(name) && !name.split('/').includes('..'))

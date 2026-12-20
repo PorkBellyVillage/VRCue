@@ -23,6 +23,7 @@ VRCue 的源码、运行数据和发布产物分别管理。界面按用户正�
 │  └─ src-tauri/
 │     ├─ src/main.rs                   依赖装配、单实例、启动和退出
 │     ├─ src/maintenance.rs            托盘接入维护、文件稳定检查和退避
+│     ├─ src/update.rs + update/       GitHub 正式版检查、下载校验、便携文件替换与回滚
 │     ├─ src/codecs.rs + codecs/       Windows 解码器检测、可取消的商店补装队列
 │     ├─ src/youtube_window/           应用自有网页登录、状态识别与会话同步
 │     ├─ src/extension.rs              当前用户的浏览器原生通信注册
@@ -107,6 +108,9 @@ npm.cmd run desktop
 | `npm.cmd run build` | 检查 Svelte/TypeScript 并生成嵌入资源，首次 Rust 宿主检查前先执行 |
 | `npm.cmd run screenshots` | 构建前端，用无头 Edge 和模拟数据生成中英文 README 截图，覆盖 `docs/screenshots/{zh-CN,en}/` 下的五张展示图。无需启动桌面应用或连接真实缓存 |
 | `npm.cmd test` | 本机回环源、核心策略和前端类型检查，不请求公开站点 |
+| `node scripts/qa/cache-ui.mjs` | 构建前端后，在无头 Edge 中用模拟数据验证引导、缓存和更新弹窗 |
+| `cargo test --locked -p vrcue-desktop update::portable -- --include-ignored` | 加测 `out/` 中当前版本 ZIP 的解压、同目录升级及文件摘要。使用临时目录，不运行包内程序 |
+| `cargo test --locked -p vrcue-desktop public_metadata -- --ignored --nocapture` | 通过系统代理匿名检查 GitHub 正式版。仅请求发布信息，不下载更新包 |
 | `npm.cmd run lint` | 全工作区 Clippy，警告视为错误，然后检查前端 |
 | `npm.cmd run format` / `npm.cmd run format:check` | Rustfmt 和 Prettier 格式化或只检验 |
 | `npm.cmd run release` | 根据固定哈希下载或复用工具，构建 EXE，校验 ZIP，生成 SHA-256 文件与发布说明模板 |

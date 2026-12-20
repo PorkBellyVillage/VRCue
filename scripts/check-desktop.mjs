@@ -77,7 +77,7 @@ const db = new DatabaseSync(path.join(dataFolder, 'VRCue.sqlite3'))
 db.exec(fs.readFileSync('crates/vrcue-core/migrations/001_initial.sql', 'utf8'))
 db.exec('PRAGMA user_version=1')
 db.prepare("INSERT INTO config VALUES ('prefs',?)").run(
-  JSON.stringify({ watch: false, proxy: 'direct' }),
+  JSON.stringify({ watch: false, proxy: 'direct', checkUpdates: false }),
 )
 db.prepare("INSERT INTO config VALUES ('youtubeExtensionAllowed','true')").run()
 db.close()

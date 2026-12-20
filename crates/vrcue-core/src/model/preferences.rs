@@ -13,6 +13,7 @@ pub struct Preferences {
     pub quota_gb: u32,
     pub cleanup: bool,
     pub startup: bool,
+    pub check_updates: bool,
     pub tray: bool,
     pub jobs: u8,
     pub threads: u8,
@@ -38,6 +39,7 @@ impl Default for Preferences {
             quota_gb: 100,
             cleanup: true,
             startup: false,
+            check_updates: true,
             tray: true,
             jobs: 3,
             threads: 4,
@@ -99,12 +101,14 @@ mod tests {
         let old: Preferences =
             serde_json::from_str(r#"{"theme":"dark","jobs":4,"watch":false}"#).unwrap();
         assert_eq!(old.language, "auto");
+        assert!(old.check_updates);
         assert_eq!(old.jobs, 4);
         assert_eq!(old.theme, "dark");
         assert!(!old.watch);
         for code in ["en", "zh-CN", "auto"] {
             let prefs = Preferences {
                 language: code.to_string(),
+                check_updates: false,
                 ..old.clone()
             };
             prefs.validate().unwrap();

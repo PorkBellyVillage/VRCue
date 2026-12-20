@@ -25,7 +25,31 @@ try {
     const summary = {
       systemLanguage: location.search === '?en' ? 'en' : 'zh-CN',
       welcome: true,
-      prefs: { quotaGb: 100, theme: 'light', language: 'auto', proxy: 'system' },
+      prefs: {
+        quotaGb: 100,
+        theme: 'light',
+        language: 'auto',
+        proxy: 'system',
+        checkUpdates: true,
+        jobs: 3,
+        threads: 4,
+        limit: 0,
+        mediaPort: 17860,
+        logDays: 7,
+      },
+      update: {
+        phase: 'idle',
+        prompt: location.search === '?update',
+        package:
+          location.search === '?update'
+            ? {
+                version: '0.10.0',
+                size: 80000000,
+                notes: '## 更新内容\n\n- **新增** 自动检查更新\n<img src=x>',
+              }
+            : null,
+        downloaded: 0,
+      },
       port: 17860,
       bridgeStamp: 'x',
       maintenance: 'connected',
@@ -34,7 +58,7 @@ try {
       counts,
       groups,
       revision: 0,
-      version: 'test',
+      version: '0.9.9',
       alertStamp: '',
       uptime: 1,
     }
@@ -52,12 +76,33 @@ try {
       busy: i === 3,
     }))
     window.calls = []
+    let cancel
     window.__TAURI_INTERNALS__ = {
       invoke: async (op, args) => {
         window.calls.push([op, args])
         switch (op) {
           case 'snapshot':
             return structuredClone(summary)
+          case 'configure':
+            summary.prefs = args.settings
+            return false
+          case 'dismiss_update':
+            summary.update.prompt = false
+            return
+          case 'check_update':
+            if (window.unavailable) throw 'unavailable'
+            summary.update.prompt = !!summary.update.package
+            return summary.update.prompt
+          case 'install_update':
+            if (args.version !== summary.update.package.version) throw Error('Wrong version')
+            summary.update.phase = 'downloading'
+            summary.update.downloaded = 40000000
+            await new Promise((resolve) => (cancel = resolve))
+            summary.update.phase = 'idle'
+            return
+          case 'cancel_update':
+            cancel()
+            return
           case 'finish_welcome':
             summary.welcome = false
             return
@@ -171,6 +216,43 @@ try {
     const header = await page.evaluate(() => document.querySelector('.head').scrollWidth)
     assert(header <= width, 'English header overflow: ' + header + 'px at ' + width)
   }
+  await click('Settings')
+  await click('Check for updates')
+  await page.getByText('VRCue is up to date.').waitFor()
+  await page.evaluate(() => (window.unavailable = true))
+  await click('Check for updates')
+  await page.getByText(/No public release/).waitFor()
+  await page.goto('https://vrcue.test/?update')
+  await page.setViewportSize({ width: 880, height: 590 })
+  await click('暂不配置直连')
+  const prompt = page.getByRole('dialog', { name: /VRCue 0.10.0/ })
+  await prompt.waitFor()
+  assert.equal(await prompt.locator('img').count(), 0)
+  await click('稍后再说')
+  await prompt.waitFor({ state: 'detached' })
+  await click('设置')
+  const toggle = page.getByRole('switch', { name: '启动时自动检查更新' })
+  await toggle.click()
+  assert(await page.getByRole('button', { name: '检查更新', exact: true }).isDisabled())
+  await click('保存设置')
+  await click('检查更新')
+  await click('更新并重启')
+  await prompt.locator('progress[value="50"]').waitFor()
+  await page.keyboard.press('Escape')
+  assert(await prompt.isVisible())
+  await click('取消')
+  await click('稍后再说')
+  await prompt.waitFor({ state: 'detached' })
+  assert.equal(await toggle.getAttribute('aria-checked'), 'false')
+  await page.locator('footer .version').click()
+  await prompt.waitFor()
+  assert.equal(
+    await page.evaluate(() => window.calls.filter(([op]) => op === 'install_update').length),
+    1,
+  )
+  console.log(
+    'PASS startup prompt, manual check, private repository, update settings, cancellation and reopen',
+  )
   assert.deepEqual(errors, [])
   console.log('PASS welcome, connection routing, domain details, invalid scan, deletion and busy items')
 } finally {

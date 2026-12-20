@@ -1,9 +1,21 @@
 <script lang="ts">
   import { t, languageOptions } from '../../i18n/index.svelte'
   import { indicator } from '../../lib/motion'
-  import { FolderOpen, HardDrive, Monitor, Moon, Palette, Sun, Settings2, Power } from '@lucide/svelte'
+  import {
+    FolderOpen,
+    HardDrive,
+    Monitor,
+    Moon,
+    Palette,
+    Sun,
+    Settings2,
+    Power,
+    RefreshCw,
+    ExternalLink,
+  } from '@lucide/svelte'
   import { total, bytes } from '../../lib/format'
-  import { confirm, handle, go } from '../../lib/state.svelte'
+  import { confirm, handle, go, ui } from '../../lib/state.svelte'
+  import { checkUpdates, updates } from '../../lib/update.svelte'
   import type { Tone } from '../../lib/types'
   import type { Preferences, Snapshot } from '../../lib/types'
   import { api } from '../../lib/api'
@@ -128,17 +140,44 @@
     {t('general.logs')}<Stepper label={t('general.logs')} min={1} max={90} bind:value={draft.logDays} />
   </div>
   <div class="spread">
-    <small>VRCue {s.version} · Windows x64</small><button
-      class="link"
+    <button class="link" type="button" onclick={() => api.folder('root').catch(handle)}
+      >{t('general.folder')}</button
+    >
+    <button
       type="button"
-      onclick={() => api.folder('root').catch(handle)}>{t('general.folder')}</button
+      class="line"
+      onclick={() =>
+        confirm(t('general.quitTitle'), t('general.quitHint'), t('general.exit'), () => api.quit())}
+      ><Power />{t('general.quit')}</button
     >
   </div>
-  <button
-    type="button"
-    class="line"
-    onclick={() =>
-      confirm(t('general.quitTitle'), t('general.quitHint'), t('general.exit'), () => api.quit())}
-    ><Power />{t('general.quit')}</button
-  >
+</section>
+<section>
+  <h2 class="section-title"><RefreshCw />{t('update.title')}</h2>
+  <div class="spread">
+    <div>
+      VRCue {s.version} · Windows x64
+      <small
+        ><button class="link" type="button" onclick={() => api.openRelease().catch(handle)}>
+          {t('update.release')}
+          <ExternalLink />
+        </button></small
+      >
+    </div>
+    <button
+      type="button"
+      class="line"
+      disabled={updates.checking || ui.dirty}
+      title={ui.dirty ? t('settings.saveFirst') : undefined}
+      onclick={checkUpdates}>{t(updates.checking ? 'update.checking' : 'update.check')}</button
+    >
+  </div>
+  <div class="spread">
+    <div>{t('update.auto')}<small>{t('update.hint')}</small></div>
+    <Toggle
+      label={t('update.auto')}
+      value={draft.checkUpdates}
+      change={(v) => (draft.checkUpdates = v)}
+    />
+  </div>
 </section>

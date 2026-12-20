@@ -56,7 +56,14 @@ const db = new DatabaseSync(path.join(data, 'VRCue.sqlite3'))
 db.exec(fs.readFileSync('crates/vrcue-core/migrations/001_initial.sql', 'utf8'))
 db.exec('PRAGMA user_version=1')
 db.prepare("INSERT INTO config VALUES ('prefs',?)").run(
-  JSON.stringify({ language: 'en', watch: false, proxy: 'direct', tray: true, mediaPort: 28756 }),
+  JSON.stringify({
+    language: 'en',
+    watch: false,
+    proxy: 'direct',
+    tray: true,
+    mediaPort: 28756,
+    checkUpdates: false,
+  }),
 )
 db.close()
 function installNew() {

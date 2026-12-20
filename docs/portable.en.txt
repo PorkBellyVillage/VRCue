@@ -65,9 +65,15 @@ New transfers reclaim only the space needed, removing temporary entries first, t
 
 In Cache files, Clean invalid cache scans the entire library for missing or damaged items. Manage cache lets you select individual items or whole pages and confirm deletion. Changing filters clears the selection. Moving a domain moves its files and preserves their existing retention periods.
 
-Upgrade in the original folder. Separate portable folders have independent settings and caches.
+Updating VRCue
 
-Restoring turns off maintenance and removes only the network entries VRCue added. Restore before moving or uninstalling. To upgrade, stop playback, exit from the tray, wait for VRCueHost.exe to exit, then replace the release files. Keep your data. Reconnect from the new location after a move. Share only the clean distribution ZIP.
+VRCue checks for stable releases on GitHub at startup using your download proxy settings. When started in the tray, it waits until you open the main window to show the prompt. Check manually under Settings → App updates or click the version in the footer. Save settings to turn off startup checks.
+
+Close VRChat and other cache tools, stop local playback and choose Update and restart. You can cancel during the download. VRCue verifies the ZIP with SHA-256, waits for the background service to exit, replaces the release files and restarts. It keeps your settings, sign-in data and cache. If you choose Later, click the version in the footer to reopen the prompt.
+
+For manual upgrades, use the original folder. Separate portable folders have independent settings and caches.
+
+Restoring turns off maintenance and removes only the network entries VRCue added. Restore before moving or uninstalling. To upgrade manually, stop playback, exit from the tray, wait for VRCueHost.exe to exit, then replace the release files. Keep your data. Reconnect from the new location after a move. Share only the clean distribution ZIP.
 
 Cache / Group / Persistent, Temporary, Incomplete     Videos and partial downloads
 Renaming a group keeps its folder. Moving a domain moves indexed files after readers and writers finish. Existing retention periods remain unchanged.

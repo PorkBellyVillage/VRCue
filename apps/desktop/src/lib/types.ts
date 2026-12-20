@@ -52,6 +52,7 @@ export type Preferences = {
   quotaGb: number
   cleanup: boolean
   startup: boolean
+  checkUpdates: boolean
   tray: boolean
   jobs: number
   threads: number
@@ -66,7 +67,26 @@ export type Preferences = {
   youtubePlayback: boolean
   logDays: number
 }
+export const updateIssues = [
+  'network',
+  'limited',
+  'unavailable',
+  'package',
+  'integrity',
+  'disk',
+  'playback',
+  'busy',
+  'unpackaged',
+] as const
+export type UpdateStatus = {
+  phase: 'idle' | 'checking' | 'downloading' | 'preparing' | 'restarting'
+  package: { version: string; notes: string; size: number } | null
+  prompt: boolean
+  downloaded: number
+  issue: (typeof updateIssues)[number] | null
+}
 export type Snapshot = {
+  update: UpdateStatus
   welcome: boolean
   systemLanguage: Language
   bridgeStamp: string

@@ -220,6 +220,8 @@
   "source_decrypt": "原始链接无法解密，请使用保存时的 Windows 账号",
   "speed_range": "总限速应为 0 或至少 0.1 MB/s",
   "startup_failed": "VRCue 启动失败\n\n{reason}\n\n请确保程序目录可写，并已安装 Microsoft Edge WebView2 运行时。",
+  "update_failed": "未能完成 VRCue 更新。请退出 VRChat 和占用程序文件的应用后重试。",
+  "update_recovery": "VRCue 未能完整恢复旧文件。请退出程序，重新下载发行包并覆盖到程序目录。备份保留在以下目录中。",
   "stop_playback": "当前有播放器正在读取，请先停止播放",
   "store_id": "缓存索引标识无效",
   "store_invalid": "来源记录无效，请恢复 Data 目录",

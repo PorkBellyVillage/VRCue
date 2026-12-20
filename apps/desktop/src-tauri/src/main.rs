@@ -9,6 +9,7 @@ mod icons;
 mod maintenance;
 mod shell;
 mod system;
+mod update;
 mod youtube_window;
 use anyhow::Result;
 use tauri::{Manager, RunEvent};
@@ -71,6 +72,11 @@ fn run() -> Result<()> {
             commands::bridge_blocker,
             commands::bridge_change,
             commands::begin_resolver_update,
+            update::check_update,
+            update::install_update,
+            update::dismiss_update,
+            update::cancel_update,
+            update::open_release,
             commands::quit,
             system::system_accent
         ])
@@ -90,6 +96,7 @@ fn run() -> Result<()> {
                 system::system_language(),
             );
             app.manage(engine);
+            update::startup(app.handle());
             let owner = app.handle().clone();
             tauri::async_runtime::spawn(async move { owner.state::<Client>().supervise().await });
             let monitor = app.handle().clone();
@@ -127,6 +134,12 @@ fn run() -> Result<()> {
 }
 fn main() {
     vrcue_core::i18n::set_language("auto", system::system_language());
+    if std::env::args_os().nth(1).as_deref() == Some(std::ffi::OsStr::new("--apply-update")) {
+        if update::portable::apply().is_err() {
+            system::fatal(text::update_failed());
+        }
+        return;
+    }
     if let Err(e) = run() {
         system::fatal(&text::startup_failed(format!("{e:#}")));
     }

@@ -110,9 +110,11 @@ function installDemo({ language, version }) {
     logDays: 7,
     watch: true,
     tray: true,
+    checkUpdates: true,
   }
   const summary = {
     prefs,
+    update: { phase: 'idle', prompt: false, package: null },
     version,
     systemLanguage: language,
     cache: '',

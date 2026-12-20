@@ -31,6 +31,7 @@ pub struct DesktopSnapshot {
     bridge_stamp: String,
     maintenance: &'static str,
     web_signed_in: bool,
+    update: crate::update::Status,
 }
 
 // Cheap metadata for open windows. File contents and signatures are read
@@ -68,7 +69,10 @@ pub fn finish_welcome(engine: Engine<'_>) -> Reply<()> {
         .map_err(failure)
 }
 #[tauri::command]
-pub async fn snapshot(engine: Engine<'_>) -> Reply<DesktopSnapshot> {
+pub async fn snapshot(
+    engine: Engine<'_>,
+    updates: State<'_, crate::update::Updater>,
+) -> Reply<DesktopSnapshot> {
     Ok(DesktopSnapshot {
         welcome: engine.paths.data.join("Welcome.pending").is_file(),
         snapshot: engine.call(Op::Snapshot).await.map_err(failure)?,
@@ -81,6 +85,7 @@ pub async fn snapshot(engine: Engine<'_>) -> Reply<DesktopSnapshot> {
         ),
         maintenance: crate::maintenance::state(),
         web_signed_in: crate::youtube_window::signed_in(),
+        update: updates.status(),
     })
 }
 #[tauri::command]

@@ -47,6 +47,8 @@ You'll need Windows 10 or 11 (x64) and the WebView2 Runtime.
 
 **Before first launch**, create an empty `Data/CodecAutoInstall.disabled` file in the application folder if you want to prevent VRCue from automatically installing missing free decoders and accepting the associated Store agreements.
 
+**Updating VRCue.** By default VRCue checks [GitHub Releases](https://github.com/PorkBellyVillage/VRCue/releases/latest) at startup. When prompted, close VRChat, stop playback and choose **Update and restart**. Your settings and cache are preserved. Go to **Settings → App updates** to check manually or turn off startup checks.
+
 **Before moving or uninstalling VRCue**, close VRChat and restore the original resolver in Settings under VRChat integration. Only cache content you have permission to access and save.
 
 [User guide](docs/portable.en.txt) · [Setup and recovery (Chinese)](docs/vrchat-routing.md) · [YouTube sign-in (Chinese)](docs/youtube-sign-in.md)

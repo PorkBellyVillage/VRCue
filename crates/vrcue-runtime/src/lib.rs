@@ -15,6 +15,7 @@ pub const RESPONSE_LIMIT: usize = 24 * 1024 * 1024;
 pub enum Op {
     Attach(String),
     Snapshot,
+    PlaybackBusy,
     Chart(u32),
     Library(LibraryQuery),
     Item(String),

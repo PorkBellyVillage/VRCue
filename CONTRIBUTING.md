@@ -59,3 +59,7 @@ chore(release): v0.3.12
 4. 确认构建未留下意外源码改动，在通过验证的提交上创建带注释的版本标签，例如 `git tag -a v0.3.12 -m "VRCue v0.3.12"`。已发布的标签保持不变。
 5. 复制 `out/VRCue-X.Y.Z-release.template.md` 作为发布正文。打包会根据[模板](scripts/release/notes.md)填入版本号、文件名和 SHA-256。写明用户可见的变化、升级事项和已知问题，删除空项。重新打包后使用新生成的校验值。
 6. 附件只上传本次构建的 ZIP 和对应的 `.zip.sha256`。发布前核对标签、正文和附件版本。不要上传解压后运行过的目录。
+
+桌面端匿名读取 `PorkBellyVillage/VRCue` 的 [最新正式版](https://github.com/PorkBellyVillage/VRCue/releases/latest)。仓库公开后，将两个附件都上传到草稿，确认标签为 `vX.Y.Z` 且高于已发布版本，再发布为 Latest。预发布版不参与更新。旧版未带更新功能的用户需要先手动升级一次。
+
+打包和更新共用[便携文件清单](scripts/release/portable-files.txt)。变更文件名或目录布局时，先验证旧更新程序的兼容性。旧客户端会拒绝清单不一致的包，这类发布须在说明中提示手动升级。

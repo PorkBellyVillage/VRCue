@@ -17,6 +17,11 @@ import type {
 } from './types'
 
 export const api = {
+  checkUpdate: () => invoke<boolean>('check_update'),
+  installUpdate: (version: string) => invoke<void>('install_update', { version }),
+  dismissUpdate: () => invoke<void>('dismiss_update'),
+  cancelUpdate: () => invoke<void>('cancel_update'),
+  openRelease: () => invoke<void>('open_release'),
   accent: () => invoke<string | null>('system_accent'),
   finishWelcome: () => invoke<void>('finish_welcome'),
   snapshot: () => invoke<Snapshot>('snapshot'),

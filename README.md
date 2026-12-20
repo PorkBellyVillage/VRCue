@@ -47,6 +47,8 @@ VRCue 将视频地址解析和媒体传输分开处理。游戏侧的桥接程�
 
 **首次运行前**，如果不希望 VRCue 自动安装缺失的免费解码器并接受相关商店协议，请在程序目录下创建空文件 `Data/CodecAutoInstall.disabled`。
 
+**更新 VRCue**。默认启动时检查 [GitHub Releases](https://github.com/PorkBellyVillage/VRCue/releases/latest)。发现新版后，退出 VRChat 并停止播放，点击「更新并重启」即可保留设置和缓存完成升级。在「设置 → 软件更新」可手动检查或关闭启动检查。
+
 **移动或卸载前**，请退出 VRChat，在「设置 → VRChat 接入」中还原原版解析器。请只缓存你有权访问和保存的内容。
 
 [使用指南](docs/portable.txt) · [接入与还原](docs/vrchat-routing.md) · [YouTube 登录](docs/youtube-sign-in.md)

@@ -8,7 +8,8 @@
     close,
     children,
     width = 475,
-  }: { title: string; close: () => void; children: Snippet; width?: number } = $props()
+    locked = false,
+  }: { title: string; close: () => void; children: Snippet; width?: number; locked?: boolean } = $props()
   let dialog: HTMLDialogElement
   onMount(() => {
     const trigger = document.activeElement
@@ -29,14 +30,16 @@
   onintrostart={() => dialog.classList.remove('closing')}
   oncancel={(e) => {
     e.preventDefault()
-    close()
+    if (!locked) close()
   }}
   aria-label={title}
   style:max-width={width + 'px'}
 >
   <div class="spread">
     <h2>{title}</h2>
-    <button type="button" class="icon" aria-label={t('common.close')} onclick={close}><X /></button>
+    <button type="button" class="icon" aria-label={t('common.close')} disabled={locked} onclick={close}
+      ><X /></button
+    >
   </div>
   {@render children()}
 </dialog>

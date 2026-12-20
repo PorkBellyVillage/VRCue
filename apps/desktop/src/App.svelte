@@ -31,6 +31,8 @@
   import AddVideo from './features/library/AddVideo.svelte'
   import Preview from './features/library/Preview.svelte'
   import Welcome from './features/settings/Welcome.svelte'
+  import UpdateDialog from './features/settings/UpdateDialog.svelte'
+  import { checkUpdates, updates } from './lib/update.svelte'
   import ConnectionDiagnostics from './features/settings/ConnectionDiagnostics.svelte'
   import Modal from './components/Modal.svelte'
   import { api } from './lib/api'
@@ -51,6 +53,23 @@
     document.title = t('app.title')
   })
   let summary = $derived(ui.summary)
+  const next = $derived(summary?.update?.package)
+  // Let the welcome guide and any active dialog finish first. A later
+  // snapshot retries the prompt while the native session keeps it pending.
+  $effect(() => {
+    if (
+      summary?.update?.prompt &&
+      !summary.welcome &&
+      !ui.dirty &&
+      !ui.add &&
+      !ui.confirm &&
+      !ui.media &&
+      !ui.alertsOpen &&
+      !document.querySelector('dialog[open]')
+    ) {
+      updates.open = true
+    }
+  })
   const bridgeStamp = $derived(summary?.bridgeStamp)
   $effect(() => {
     if (bridgeStamp !== undefined)
@@ -233,10 +252,23 @@
           ? t('proxy.manual', { protocol: summary.prefs.protocol.toUpperCase() })
           : t('proxy.direct')}<span>127.0.0.1:{summary.port || '—'}</span></button
     >
-    <span class="version">v{summary.version}</span>
+    <button
+      class="version"
+      class:blue={!!next}
+      disabled={ui.dirty || updates.checking}
+      title={ui.dirty ? t('settings.saveFirst') : t(next ? 'update.title' : 'update.check')}
+      onclick={() => (next ? (updates.open = true) : checkUpdates())}
+    >
+      v{summary.version}{#if next}
+        → v{next.version}{:else if updates.checking}
+        · {t('update.checking')}{/if}
+    </button>
   </footer>
 {/if}
 {#if summary?.welcome}<Welcome s={summary} />{/if}
+{#if updates.open && summary?.update?.package}
+  <UpdateDialog status={summary.update} release={summary.update.package} current={summary.version} />
+{/if}
 {#if ui.add}<AddVideo />{/if}
 {#if ui.media}<Preview item={ui.media} />{/if}
 {#if ui.confirm}

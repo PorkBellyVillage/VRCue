@@ -18,6 +18,7 @@ pub async fn dispatch(c: &Arc<Core>, op: Op) -> Result<Vec<u8>> {
             encode((prefs, std::process::id()))
         }
         Op::Snapshot => encode(c.snapshot()?),
+        Op::PlaybackBusy => encode(c.has_playback(|| false)),
         Op::Chart(sec) => encode(c.chart(sec)),
         Op::Library(q) => encode(c.library(q)),
         Op::Item(id) => encode(c.item(&id)?),
