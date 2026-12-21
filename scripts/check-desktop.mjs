@@ -12,6 +12,7 @@ import { unzipSync } from 'fflate'
 import { createHash } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { checkMotion, checkEnglish, prepareLocale } from './qa/interface.mjs'
+import { createQaWorkspace } from './qa/workspace.mjs'
 
 if (process.platform !== 'win32') throw Error('Requires Windows with WebView2')
 const check = execFileSync('tasklist.exe', ['/fi', 'imagename eq VRCue.exe', '/fo', 'csv', '/nh'], {
@@ -20,9 +21,7 @@ const check = execFileSync('tasklist.exe', ['/fi', 'imagename eq VRCue.exe', '/f
 })
 if (check.toLowerCase().includes('vrcue.exe'))
   throw Error('VRCue is already in use. Run the isolated check when the app is closed.')
-const target = path.resolve('target/qa')
-fs.mkdirSync(target, { recursive: true })
-const dir = fs.mkdtempSync(path.join(target, 'desktop-'))
+const dir = createQaWorkspace('desktop')
 console.log('Test root:', dir)
 const exe = path.join(dir, 'VRCue.exe')
 const version = JSON.parse(fs.readFileSync('apps/desktop/src-tauri/tauri.conf.json', 'utf8')).version
@@ -81,7 +80,7 @@ db.prepare("INSERT INTO config VALUES ('prefs',?)").run(
 )
 db.prepare("INSERT INTO config VALUES ('youtubeExtensionAllowed','true')").run()
 db.close()
-const sample = path.join(target, 'local.mp4')
+const sample = path.join(dir, 'local.mp4')
 if (!fs.existsSync(sample))
   execFileSync(
     'ffmpeg.exe',
@@ -158,7 +157,7 @@ fs.writeFileSync(
 )
 assert.equal(JSON.parse(fs.readFileSync(disabledPlan, 'utf8')).auto, false)
 const proc = spawn(exe, trayFirst ? ['--tray'] : [], {
-  cwd: target,
+  cwd: dir,
   windowsHide: true,
   env: {
     ...process.env,
@@ -205,7 +204,7 @@ try {
       ).trim(),
     )
     if (Number.isFinite(privateBytes)) console.log('Tray-only startup private bytes', privateBytes)
-    const open = spawn(exe, [], { cwd: target, windowsHide: true })
+    const open = spawn(exe, [], { cwd: dir, windowsHide: true })
     if (open.exitCode === null) await Promise.race([once(open, 'exit'), delay(5000)])
     if (open.exitCode === null) {
       open.kill()

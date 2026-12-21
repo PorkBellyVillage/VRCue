@@ -11,16 +11,15 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
+import { createQaWorkspace } from './workspace.mjs'
 
 const invoke = promisify(execFile)
 const playSample = process.argv.includes('--public-playback')
 const field = playSample || process.argv.includes('--public')
 const hash = (file) => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
 const legacy = '77ed2d572b9676d86b6b3c67048c637a7814778a40b581018ebb5805b10d0f79'
-const dir = path.resolve('target/qa')
 const source = path.resolve('target/release')
-fs.mkdirSync(dir, { recursive: true })
-const root = fs.mkdtempSync(path.join(dir, 'bridge-'))
+const root = createQaWorkspace('bridge')
 const low = process.argv.includes('--low-integrity')
 // A fresh sibling of the real game directory receives the real Windows
 // LocalLow label by inheritance. Never change ACLs on existing files.

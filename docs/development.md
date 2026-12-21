@@ -125,6 +125,10 @@ npm.cmd run desktop
 | `node scripts/qa/bridge.mjs --public` | 可选的联网检查，使用本机签名原版和 Windows 代理探测公开样片，仅输出来源、状态和媒体元数据 |
 | `cargo test --locked -p vrcue-core --lib probes:: -- --ignored --nocapture` | 可选的联网检查，使用系统代理和匿名解析器。外部播放权限会影响结果 |
 
+开发和测试构建默认关闭 Rust 增量编译，以减少磁盘占用。需要加快反复编译时，可在当前终端设置 `CARGO_INCREMENTAL=1`。常规依赖和发行构建产物仍会保留。
+
+`check-desktop.mjs`、`bridge.mjs`、`resolver.mjs` 和 `auto-connect.mjs` 在进程退出时清理本次创建的 `target/qa/` 临时目录，包括其中的截图和日志。调试时可在运行前设置 `VRCUE_KEEP_QA=1` 保留现场。强制终止进程或文件被占用时可能留下副本。
+
 发行构建先构建接入程序，再把它的 SHA-256 编入桌面程序。默认的开发构建不包含这项发行指纹，使用手动接入。已有依赖和前端资源时，可以用 `node scripts/release/build.mjs --offline` 离线构建。打包时会校验桌面程序和接入程序是否匹配。`node scripts/release/package.mjs --archive-only` 只生成归档、校验文件和发布说明模板，保留正在使用的 `out/VRCue/`。`--versioned` 会生成单独的便携目录，用于隔离测试。
 
 [安装程序](../scripts/release/VRCue.iss)使用 Inno Setup。构建脚本将编译器和中文翻译缓存到 `target/installer-tools/`，校验哈希后在临时目录中编译。默认安装在当前用户的 `%LOCALAPPDATA%\Programs\VRCue`，首次安装可选择其他可写目录。升级沿用原目录并保留数据。卸载前请先在应用中还原 VRChat 接入。交互卸载可选择保留数据或确认删除安装目录下的 `Data`、`Cache`、`Logs`、`Runtime`。静默卸载保留数据。两种方式都保留导出文件和目录外的缓存。

@@ -8,6 +8,8 @@ edition = "2024"
 
 [profile.dev]
 debug = 0
+# The test profile inherits this setting. Opt in locally with CARGO_INCREMENTAL=1.
+incremental = false
 
 [profile.release]
 opt-level = 3

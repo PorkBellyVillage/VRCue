@@ -9,13 +9,12 @@ import { once } from 'node:events'
 import { setTimeout as wait } from 'node:timers/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { unzipSync } from 'fflate'
+import { createQaWorkspace } from './workspace.mjs'
 
 const hash = (p) => createHash('sha256').update(fs.readFileSync(p)).digest('hex')
 const signed = process.env.VRCUE_SIGNED_FIXTURE
 assert(signed && fs.existsSync(signed))
-const qa = path.resolve('target/qa')
-fs.mkdirSync(qa, { recursive: true })
-const root = fs.mkdtempSync(path.join(qa, 'connection-'))
+const root = createQaWorkspace('connection')
 const profile = path.join(root, 'profile')
 const target = path.join(profile, 'AppData/LocalLow/VRChat/VRChat/Tools/yt-dlp.exe')
 const data = path.join(root, 'Data')
