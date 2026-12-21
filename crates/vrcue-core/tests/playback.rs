@@ -49,6 +49,33 @@ async fn video(
             .body(Body::from("<html>sign in</html>"))
             .unwrap();
     }
+    if matches!(mode.as_str(), "recover" | "truncated" | "swapped") {
+        let response = Response::builder().header("Content-Type", "video/mp4");
+        if method == axum::http::Method::HEAD {
+            return response.status(405).body(Body::empty()).unwrap();
+        }
+        assert!(!h.contains_key(header::RANGE));
+        let attempt = s.calls.load(Ordering::SeqCst);
+        let size = s.body.len();
+        let data = async_stream::stream! {
+            if mode == "swapped" && attempt > 1 {
+                yield Ok::<_, std::io::Error>(Bytes::from(vec![42; size]));
+            } else if mode == "recover" && attempt == 3 {
+                yield Ok(s.body);
+            } else {
+                // Send fewer bytes on the second attempt than were already
+                // read by the player. Close before the declared Content-Length.
+                let cut = if attempt == 1 { 130 * 1024 } else { 1024 };
+                yield Ok(s.body.slice(..cut));
+                let _ = s.gate.wait_for(|b| *b).await;
+                sleep(Duration::from_millis(20)).await;
+            }
+        };
+        return response
+            .header(header::CONTENT_LENGTH, size)
+            .body(Body::from_stream(data))
+            .unwrap();
+    }
     let response = Response::builder()
         .header("Content-Type", "video/mp4")
         .header("ETag", "\"build-1\"");
@@ -326,6 +353,53 @@ async fn sequential_starts_before_eof() -> Result<()> {
         t.upstream.body
     );
     assert_eq!(t.upstream.calls.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sequential_retries_without_duplicating_bytes_for_active_readers() -> Result<()> {
+    let t = setup().await?;
+    let id = t.core.add(&format!("{}/recover", t.url), "clip", None)?;
+    let link = t.core.session(&id, true)?;
+    let mut reading = t.client.get(&link).send().await?;
+    let mut bytes = reading.chunk().await?.unwrap().to_vec();
+    assert!(!bytes.is_empty());
+    t.release.send(true)?;
+    while let Some(chunk) = reading.chunk().await? {
+        bytes.extend_from_slice(&chunk);
+    }
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(bytes, t.upstream.body);
+    assert_eq!(
+        t.client.get(link).send().await?.bytes().await?,
+        t.upstream.body
+    );
+    assert_eq!(t.upstream.calls.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sequential_bounds_attempts_and_rejects_changed_prefix_or_access_denial() -> Result<()> {
+    for (mode, count) in [("truncated", 3), ("swapped", 2), ("broken", 1)] {
+        let t = setup().await?;
+        t.release.send(true)?;
+        let id = t.core.add(&format!("{}/{mode}", t.url), "clip", None)?;
+        wait_status(&t.core, &id, Status::Failed).await?;
+        assert_eq!(t.upstream.calls.load(Ordering::SeqCst), count, "{mode}");
+        let error = t.core.item(&id)?.error;
+        assert_eq!(
+            error.contains(&vrcue_core::i18n::text::stream_failed(3)),
+            count == 3,
+            "{error}"
+        );
+        if mode == "swapped" {
+            assert!(
+                error.contains(vrcue_core::i18n::text::version_changed()),
+                "{error}"
+            );
+        }
+        assert!(!error.contains(&t.url));
+    }
     Ok(())
 }
 

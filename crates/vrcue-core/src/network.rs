@@ -52,6 +52,18 @@ pub struct Probe {
     pub ranged: bool,
     pub plan: Option<crate::playlist::Plan>,
 }
+
+/// Only failed transfers can be retried. Policy, validation and local IO
+/// errors must still stop the writer immediately.
+#[derive(Debug)]
+pub(crate) struct Transient(pub String);
+impl std::fmt::Display for Transient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+impl std::error::Error for Transient {}
+
 fn network_error(e: reqwest::Error) -> anyhow::Error {
     let msg = if e.is_timeout() {
         text::connection_timeout()
@@ -60,7 +72,11 @@ fn network_error(e: reqwest::Error) -> anyhow::Error {
     } else {
         text::transfer_failed()
     };
-    anyhow::anyhow!("{msg} · {}", e.without_url())
+    let e = e.without_url();
+    if e.is_builder() {
+        return anyhow::anyhow!("{msg} · {e}");
+    }
+    Transient(format!("{msg} · {e}")).into()
 }
 pub fn check_status(status: u16) -> Result<()> {
     match status {
@@ -68,6 +84,7 @@ pub fn check_status(status: u16) -> Result<()> {
         401 | 403 => bail!(text::http_denied(status)),
         429 => bail!(text::http_limited()),
         407 => bail!(text::http_auth()),
+        500..=599 => bail!(Transient(text::http_no_video(status))),
         _ => bail!(text::http_no_video(status)),
     }
 }

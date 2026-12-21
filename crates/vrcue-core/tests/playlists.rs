@@ -48,6 +48,15 @@ async fn serve(
         "/changes.m3u8" => Some(
             "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXTINF:4.5,\nmutable.ts\n#EXTINF:3,\nb.ts\n#EXT-X-ENDLIST\n",
         ),
+        "/retry.m3u8" => Some(
+            "#EXTM3U\n#EXT-X-TARGETDURATION:3\n#EXTINF:3,\na.ts\n#EXTINF:3,\nshort.ts\n#EXT-X-ENDLIST\n",
+        ),
+        "/retry.mpd" => Some(
+            r#"<MPD type="static" mediaPresentationDuration="PT6S"><Period>
+            <AdaptationSet mimeType="video/mp4"><Representation id="v" bandwidth="1000">
+            <SegmentList timescale="1" duration="3"><SegmentURL media="first.mp4"/><SegmentURL media="short.m4s"/></SegmentList>
+            </Representation></AdaptationSet></Period></MPD>"#,
+        ),
         "/range.m3u8" => Some(
             "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXT-X-MAP:URI=\"all.mp4\",BYTERANGE=\"4@0\"\n#EXTINF:1,\n#EXT-X-BYTERANGE:4@4\nall.mp4\n#EXTINF:1,\n#EXT-X-BYTERANGE:4\nall.mp4\n#EXT-X-ENDLIST\n",
         ),
@@ -82,6 +91,21 @@ async fn serve(
     }
     let changed = url.path() == "/mutable.ts" && *state.gate.borrow();
     let body = match url.path() {
+        "/short.ts" | "/short.m4s" => {
+            let attempt = state.second.fetch_add(1, Ordering::SeqCst) + 1;
+            if attempt < 3 || !*state.gate.borrow() {
+                let partial = async_stream::stream! {
+                    yield Ok::<_, std::io::Error>(bytes::Bytes::from_static(b"xx"));
+                    sleep(Duration::from_millis(20)).await;
+                };
+                return Response::builder()
+                    .header(header::CONTENT_TYPE, "application/octet-stream")
+                    .header(header::CONTENT_LENGTH, 4)
+                    .body(Body::from_stream(partial))
+                    .unwrap();
+            }
+            "EFGH"
+        }
         "/mutable.ts" if changed => "WXYZ",
         "/mutable.ts" => "ABCD",
         "/a.ts" => "ABCD",
@@ -91,7 +115,10 @@ async fn serve(
             "EFGH"
         }
         "/all.mp4" => "abcdefghijkl",
-        "/first.mp4" => "init",
+        "/first.mp4" => {
+            state.first.fetch_add(1, Ordering::SeqCst);
+            "init"
+        }
         "/v-01.m4s" => "v001",
         "/v-02.m4s" => "v002",
         "/a1.m4a" => "aud1",
@@ -298,6 +325,44 @@ async fn dash_timeline_with_audio_has_no_external_player_urls() -> Result<()> {
     assert_eq!(t.sent.load(Ordering::SeqCst), 20);
     Ok(())
 }
+#[tokio::test]
+async fn hls_and_dash_retry_only_the_interrupted_part() -> Result<()> {
+    for (name, ext, first) in [("retry.m3u8", "ts", "ABCD"), ("retry.mpd", "mp4", "init")] {
+        let t = setup().await?;
+        t.release.send(true)?;
+        let raw = format!("http://media.example.test/{name}");
+        let id = t.core.add(&raw, "", None)?;
+        wait(&t.core, &raw).await?;
+        assert_eq!(t.core.item(&id)?.saved, 8);
+        let u = link(&t.core, &raw).await?;
+        for (i, expected) in [first, "EFGH"].into_iter().enumerate() {
+            let part = u.join(&format!("part-{i}.{ext}"))?;
+            assert_eq!(t.client.get(part).send().await?.text().await?, expected);
+        }
+        assert_eq!(t.first.load(Ordering::SeqCst), 1);
+        assert_eq!(t.second.load(Ordering::SeqCst), 3);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn incomplete_playlist_part_stops_after_three_attempts() -> Result<()> {
+    let t = setup().await?;
+    let raw = "http://media.example.test/retry.m3u8";
+    let id = t.core.add(raw, "", None)?;
+    assert!(wait(&t.core, raw).await.is_err());
+    let item = t.core.item(&id)?;
+    assert_eq!(item.status, Status::Failed);
+    assert!(
+        item.error
+            .contains(&vrcue_core::i18n::text::stream_failed(3))
+    );
+    assert_eq!(item.saved, 4);
+    assert_eq!(t.first.load(Ordering::SeqCst), 1);
+    assert_eq!(t.second.load(Ordering::SeqCst), 3);
+    Ok(())
+}
+
 #[tokio::test]
 async fn unbounded_and_protected_media_do_not_spawn_transfers() -> Result<()> {
     let t = setup().await?;

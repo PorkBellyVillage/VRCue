@@ -23,6 +23,7 @@
   "event_move_later": ["reason"],
   "event_new_domain": ["host"],
   "event_observed": ["host"],
+  "event_part_retry": ["id", "index", "attempt", "limit"],
   "event_pause": ["id"],
   "event_preload": ["host", "id"],
   "event_preview_full": ["id", "start"],
@@ -42,6 +43,7 @@
   "event_server_fallback": ["port", "reason"],
   "event_settings": ["jobs", "threads"],
   "event_single": ["id"],
+  "event_single_retry": ["id", "attempt", "limit"],
   "event_sources": ["groups", "deferred"],
   "event_startup": ["version"],
   "event_update_error": ["reason"],
@@ -50,5 +52,6 @@
   "http_denied": ["status"],
   "http_no_video": ["status"],
   "segment_failed": ["index"],
-  "startup_failed": ["reason"]
+  "startup_failed": ["reason"],
+  "stream_failed": ["attempts"]
 }

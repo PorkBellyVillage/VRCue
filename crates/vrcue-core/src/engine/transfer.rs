@@ -2,6 +2,7 @@
 use crate::i18n::{event, text};
 mod ranged;
 mod segmented;
+mod stream;
 use super::Core;
 use crate::{
     model::*,
@@ -10,11 +11,13 @@ use crate::{
     secrets, sources,
 };
 use anyhow::{Context, Result, ensure};
-use futures_util::StreamExt;
 use std::sync::{Arc, atomic::Ordering};
 use std::time::{Duration, Instant};
+use stream::Stream;
 use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
+
+const MAX_ATTEMPTS: u64 = 3;
+
 impl Core {
     pub(super) async fn transfer(self: Arc<Self>, id: &str) -> Result<()> {
         let (m, p, cookie) = {
@@ -173,7 +176,8 @@ impl Core {
                 ensure!(unfilled <= available, text::disk_full());
             }
             let mut opts = std::fs::OpenOptions::new();
-            opts.write(true);
+            // A retry compares bytes already exposed to active playback leases.
+            opts.write(true).read(!probe.ranged);
             if new_entry || !path.try_exists()? {
                 opts.create_new(true);
             } else {
@@ -193,9 +197,9 @@ impl Core {
         if let Some(plan) = probe.plan.take() {
             self.segmented(id, &mut file, plan, &p).await?;
         } else if !probe.ranged {
-            let response = probe.sequential().await?;
             self.logs.info("download", event::single(&id[..8]));
-            self.sequential(id, &mut file, response, probe.size).await?;
+            self.download_stream(id, &mut file, 0, Stream::Single(&mut probe))
+                .await?;
         } else {
             self.logs
                 .info("download", event::ranges(&id[..8], p.threads, blocks.len()));
@@ -247,46 +251,5 @@ impl Core {
             };
             tokio::time::sleep_until(until.into()).await;
         }
-    }
-
-    async fn sequential(
-        &self,
-        id: &str,
-        file: &mut File,
-        response: reqwest::Response,
-        size: u64,
-    ) -> Result<()> {
-        let mut stream = response.bytes_stream();
-        let mut sent = 0;
-        let mut reported = 0;
-        while let Some(data) = stream.next().await {
-            let chunk = data.map_err(|e| e.without_url())?;
-            self.meter(chunk.len()).await;
-            let end = sent + chunk.len() as u64;
-            ensure!(size == 0 || end <= size, text::unexpected_data());
-            if size == 0 {
-                self.reserve_stream(id, end)?;
-            }
-            file.write_all(&chunk).await?;
-            sent = end;
-            if sent - reported >= 64 * 1024 {
-                // Only advertise bytes visible to readers. Sequential progress is never used for resume.
-                file.flush().await?;
-                {
-                    let mut s = self.store.lock();
-                    if let Some(m) = s.media.get_mut(id) {
-                        m.saved = sent;
-                        s.revision += 1;
-                    }
-                }
-                reported = sent;
-                self.signal();
-            }
-        }
-        file.flush().await?;
-        ensure!(size == 0 || size == sent, text::connection_closed());
-        self.store.lock().update(id, |m| m.saved = sent)?;
-        self.signal();
-        Ok(())
     }
 }

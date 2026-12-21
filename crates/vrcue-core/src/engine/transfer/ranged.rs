@@ -1,6 +1,6 @@
 //! Strong-validator byte-range fetching. The only writer commits each verified
 //! block, while any number of playback leases can read the flushed ranges.
-use super::Core;
+use super::{Core, MAX_ATTEMPTS};
 use crate::i18n::{event, text};
 use crate::{
     model::BLOCK,
@@ -91,16 +91,16 @@ impl Core {
         let start = BLOCK * index;
         let end = (start + BLOCK).min(size) - 1;
         let expected = (end - start + 1) as usize;
-        for attempt in 0..3 {
+        for attempt in 1..=MAX_ATTEMPTS {
             let response = match dest.request(start, end, etag).await {
-                Err(_) if attempt < 2 => {
-                    tokio::time::sleep(Duration::from_millis(350 * (attempt + 1))).await;
+                Err(_) if attempt < MAX_ATTEMPTS => {
+                    tokio::time::sleep(Duration::from_millis(350 * attempt)).await;
                     continue;
                 }
                 r => r?,
             };
-            if response.status().is_server_error() && attempt < 2 {
-                tokio::time::sleep(Duration::from_millis(500 * (attempt + 1))).await;
+            if response.status().is_server_error() && attempt < MAX_ATTEMPTS {
+                tokio::time::sleep(Duration::from_millis(500 * attempt)).await;
                 continue;
             }
             network::check_status(response.status().as_u16())?;
@@ -126,7 +126,7 @@ impl Core {
             if chunk.len() == expected {
                 return Ok((index, chunk.freeze()));
             }
-            if attempt < 2 {
+            if attempt < MAX_ATTEMPTS {
                 let warning = {
                     let store = self.store.lock();
                     let media = store.get(id)?;
@@ -141,7 +141,7 @@ impl Core {
                         &id[..8],
                         index + 1,
                         size.div_ceil(BLOCK),
-                        attempt + 1,
+                        attempt,
                     )
                 };
                 self.logs.warn("download", warning);
