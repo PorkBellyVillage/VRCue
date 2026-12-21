@@ -319,7 +319,11 @@
         {#if !info.updating}
           {#if changed}<small>{t('diagnosis.draft')}</small>{/if}
           <div class="option spread">
-            <div>{t('diagnosis.auto')}<small>{t('diagnosis.autoHint')}</small></div>
+            <div>
+              {t('diagnosis.auto')}
+              <small>{t('diagnosis.autoHint')}</small>
+              <small class:caution={!auto}>{t('diagnosis.autoOff')}</small>
+            </div>
             <Toggle
               label={t('diagnosis.auto')}
               value={auto}
@@ -345,6 +349,7 @@
               {#if network}<small>{t('diagnosis.scope')}</small>{:else if info.cleanup}<small
                   >{t('diagnosis.remove')}</small
                 >{/if}
+              <small class:caution={!network}>{t('diagnosis.networkOff')}</small>
             </div>
             <Toggle
               label={t('diagnosis.network')}
@@ -465,6 +470,10 @@
     font-size: 12px;
     margin: 4px 0 0;
     font-weight: 400;
+  }
+  small.caution {
+    color: var(--caution);
+    font-weight: 700;
   }
   dl + small {
     margin-top: 7px;
