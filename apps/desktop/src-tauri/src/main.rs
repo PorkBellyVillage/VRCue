@@ -22,12 +22,9 @@ fn run() -> Result<()> {
     let tray = std::env::args_os().any(|arg| arg == "--tray");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            let result = if args.iter().any(|arg| arg == "--youtube-window") {
-                youtube_window::show(app, None, false)
-            } else {
-                shell::show(app)
-            };
-            if let Err(e) = result {
+            if !args.iter().any(|arg| arg == "--youtube-window") {
+                shell::show(app);
+            } else if let Err(e) = youtube_window::show(app, None, false) {
                 system::fatal(&format!("{e:#}"))
             }
         }))
@@ -113,7 +110,7 @@ fn run() -> Result<()> {
             if youtube {
                 youtube_window::show(app.handle(), None, false)?;
             } else if !tray {
-                shell::show(app.handle())?;
+                shell::show(app.handle());
             }
             Ok(())
         })

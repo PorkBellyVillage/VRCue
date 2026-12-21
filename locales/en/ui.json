@@ -522,6 +522,7 @@
   "service.ready": "Ready",
   "service.retry": "Reconnect",
   "service.review": "Check integration",
+  "service.timeout": "The cache service is taking longer than expected. Retrying automatically.",
   "service.unavailable": "Check the logs for local server startup details.",
   "service.video": "Video detected",
   "service.waiting": "Connection pending",

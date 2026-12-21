@@ -120,7 +120,7 @@ npm.cmd run desktop
 | `npm.cmd run check:bridge` | 启动临时配置与模拟源，核对验签、迁移、并发、界面和服务崩溃、接续与还原。先构建 release，退出用户实例、VRChat 和旧工具。需要本机官方原版 .bkp 或指定 VRCUE_SIGNED_FIXTURE，所有写入限定在测试配置内 |
 | `node scripts/qa/bridge.mjs --low-integrity` | 在当前用户的 LocalLow 下创建一个独立临时配置，验证低完整性解析器的实际连接、离线回退、崩溃恢复及还原。测试完成后清理该临时配置。游戏目录和现有文件的访问权限保持原样 |
 | `npm.cmd run check:resolver-ui` | 在临时 Windows 配置中使用无障碍接口操作测试实例的接入与还原按钮。模拟已验签更新，确认自动接入并验证手动还原后保持原版。原版来源同 check:bridge |
-| `npm.cmd run check:desktop -- --tray --manifests` | 加测托盘冷启动与 FFmpeg 生成的 HLS、DASH 预览、跳转、音画和封面 |
+| `npm.cmd run check:desktop -- --tray --manifests` | 加测托盘冷启动、关窗后单击或连点托盘重开、页面切换，以及 FFmpeg 生成的 HLS、DASH 预览、跳转、音画和封面 |
 | `node scripts/qa/bridge.mjs --public-playback` | 可选的联网播放检查，最多读取 48 MiB 的公开 Blender 样片，用 FFmpeg 解码并经短链接重播，核对源任务数量 |
 | `node scripts/qa/bridge.mjs --public` | 可选的联网检查，使用本机签名原版和 Windows 代理探测公开样片，仅输出来源、状态和媒体元数据 |
 | `cargo test --locked -p vrcue-core --lib probes:: -- --ignored --nocapture` | 可选的联网检查，使用系统代理和匿名解析器。外部播放权限会影响结果 |

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { t, currentLanguage } from './i18n/index.svelte'
+  import { t, currentLanguage, language, type Language } from './i18n/index.svelte'
   import { indicator } from './lib/motion'
   import { onMount, untrack } from 'svelte'
   import { resolver, inspectResolver } from './lib/resolver.svelte'
@@ -36,8 +36,13 @@
   import ConnectionDiagnostics from './features/settings/ConnectionDiagnostics.svelte'
   import Modal from './components/Modal.svelte'
   import { api } from './lib/api'
-  import { ui, refresh, applyTheme, go, run, tone, handle, toast } from './lib/state.svelte'
+  import { ui, refresh, poll, applyTheme, go, run, tone, handle, toast } from './lib/state.svelte'
   import { pages, type View } from './lib/types'
+
+  // The desktop already knows the display preferences before the first snapshot.
+  type Startup = NonNullable<typeof ui.appearance> & { language: Language }
+  const startup = (window as Window & { __VRCUE_STARTUP__?: Startup }).__VRCUE_STARTUP__
+  if (startup) language.system = startup.language
 
   const icons = {
     overview: Activity,
@@ -110,7 +115,7 @@
   })
   let systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
   let notice: HTMLDivElement
-  let appearance = $derived(ui.appearance ?? summary?.prefs)
+  let appearance = $derived(ui.appearance ?? summary?.prefs ?? startup)
   let dark = $derived(tone(appearance?.theme ?? 'system', systemDark) === 'dark')
   let pending = $state(false)
   $effect(() => {
@@ -148,12 +153,11 @@
     const media = matchMedia('(prefers-color-scheme: dark)')
     const update = () => (systemDark = media.matches)
     media.addEventListener('change', update)
-    const timer = setInterval(() => {
-      if (!document.hidden) refresh()
-    }, 1000)
+    poll()
     const onVisible = () => {
-      if (!document.hidden) refresh()
+      if (!document.hidden) poll()
     }
+    const timer = setInterval(onVisible, 1000)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       clearInterval(timer)

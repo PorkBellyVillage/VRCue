@@ -20,6 +20,9 @@ try {
     })
   })
   await page.addInitScript(() => {
+    if (location.search === '?slow') {
+      window.__VRCUE_STARTUP__ = { language: 'zh-CN', theme: 'dark', accent: false, reduced: true }
+    }
     const groups = [{ key: 'pending', name: 'Pending', policy: 24 }]
     const counts = [0, 0, 0, 3]
     const summary = {
@@ -82,6 +85,10 @@ try {
         window.calls.push([op, args])
         switch (op) {
           case 'snapshot':
+            if (location.search === '?slow' && !window.releaseSnapshot)
+              await new Promise((resolve) => (window.releaseSnapshot = resolve))
+            if (location.search === '?timeout' && !window.lateFailure)
+              await new Promise((_, reject) => (window.lateFailure = reject))
             return structuredClone(summary)
           case 'configure':
             summary.prefs = args.settings
@@ -159,6 +166,23 @@ try {
       },
     }
   })
+  await page.goto('https://vrcue.test/?slow', { waitUntil: 'commit' })
+  await page.waitForFunction(() => !!window.releaseSnapshot)
+  await page.locator('main [role=status]').waitFor({ timeout: 2000 })
+  assert.equal(await page.locator('main [role=status]').innerText(), '正在加载缓存索引…')
+  assert.equal(await page.locator('html').getAttribute('data-tone'), 'dark')
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await page.waitForTimeout(1200)
+  assert.equal(await page.evaluate(() => window.calls.filter(([op]) => op === 'snapshot').length), 1)
+  await page.evaluate(() => window.releaseSnapshot())
+  await page.locator('dialog').waitFor()
+  console.log('PASS slow initial snapshot renders loading state without overlapping polls')
+  await page.goto('https://vrcue.test/?timeout')
+  await page.locator('dialog').waitFor({ timeout: 15000 })
+  await page.evaluate(() => window.lateFailure('stale failure'))
+  await page.locator('.summary').waitFor()
+  assert.equal(await page.locator('main .empty h3').count(), 0)
+  console.log('PASS automatic recovery from a missing snapshot and late IPC failure')
   await page.goto('https://vrcue.test/')
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
   await click('自动配置并开始')

@@ -180,6 +180,37 @@ async function until(fn, ms = 12000) {
   } while (Date.now() < max)
   throw Error('Timed out waiting for ' + String(fn).slice(0, 160))
 }
+async function connectWindow() {
+  await until(async () => {
+    if (proc.exitCode !== null) throw Error('App closed ' + proc.exitCode)
+    try {
+      const list = await fetch(remote + '/json/list', { signal: AbortSignal.timeout(1100) }).then((r) =>
+        r.json(),
+      )
+      debugState = list.map((t) => [t.type, t.url?.split('/').slice(0, 3).join('/')])
+      return list.some((t) => t.url?.includes('tauri.localhost'))
+    } catch (e) {
+      debugState = e.cause?.code || e.message
+      return false
+    }
+  }, 20000)
+  browser = await chromium.connectOverCDP(remote, { timeout: 10000 })
+  page = await until(() =>
+    browser
+      .contexts()
+      .flatMap((c) => c.pages())
+      .find((p) => p.url().includes('tauri.localhost')),
+  )
+  page.on('pageerror', (e) => {
+    errors.push(e.message)
+    console.error('UI error', e.message)
+  })
+  page.on('console', (m) => {
+    if (['warning', 'error'].includes(m.type())) console.log(m.type(), m.text().slice(0, 210))
+  })
+  page.setDefaultTimeout(7500)
+  await page.waitForSelector('.summary')
+}
 try {
   if (trayFirst) {
     await until(() => {
@@ -213,41 +244,29 @@ try {
     assert.equal(open.exitCode, 0)
     console.log('PASS tray-only startup and single-instance activation')
   }
-  await until(async () => {
-    if (proc.exitCode !== null) throw Error('App closed ' + proc.exitCode)
-    try {
-      const list = await fetch(remote + '/json/list', { signal: AbortSignal.timeout(1100) }).then((r) =>
-        r.json(),
+  await connectWindow()
+  if (trayFirst) {
+    for (const clicks of [1, 4, 1]) {
+      await browser.close()
+      execFileSync(
+        'powershell.exe',
+        ['-File', 'scripts/qa/reopen-tray.ps1', String(proc.pid), exe, String(clicks)],
+        { windowsHide: true, timeout: 12000 },
       )
-      debugState = list.map((t) => [t.type, t.url?.split('/').slice(0, 3).join('/')])
-      return list.some((t) => t.url?.includes('tauri.localhost'))
-    } catch (e) {
-      debugState = e.cause?.code || e.message
-      return false
+      await connectWindow()
+      await page.locator('nav button').nth(1).click()
+      await page.locator('nav button[aria-pressed=true]:nth-child(2)').waitFor()
+      await page.locator('nav button').first().click()
+      await page.waitForSelector('.summary')
+      console.log('PASS close and reopen via tray, clicks:', clicks)
     }
-  }, 20000)
-  browser = await chromium.connectOverCDP(remote, { timeout: 10000 })
-  page = await until(() =>
-    browser
-      .contexts()
-      .flatMap((c) => c.pages())
-      .find((p) => p.url().includes('tauri.localhost')),
-  )
-  page.on('pageerror', (e) => {
-    errors.push(e.message)
-    console.error('UI error', e.message)
-  })
-  page.on('console', (m) => {
-    if (['warning', 'error'].includes(m.type())) console.log(m.type(), m.text().slice(0, 210))
-  })
-  page.setDefaultTimeout(7500)
+  }
   const click = async (selector) => page.locator(selector).first().click()
   const byName = async (name) => page.getByRole('button', { name, exact: true }).first().click()
   const nav = async (i) => {
     await click('nav button:nth-child(' + i + ')')
     await delay(420)
   }
-  await page.waitForSelector('.summary')
   const measureIcons = () =>
     JSON.parse(
       execFileSync(

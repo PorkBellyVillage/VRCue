@@ -489,6 +489,7 @@
   "service.ready": "服务就绪",
   "service.retry": "重新连接",
   "service.review": "检查接入",
+  "service.timeout": "缓存服务响应超时，正在自动重试。",
   "service.unavailable": "在日志中查看本机播放服务的启动情况。",
   "service.video": "已发现入口",
   "service.waiting": "等待接入",

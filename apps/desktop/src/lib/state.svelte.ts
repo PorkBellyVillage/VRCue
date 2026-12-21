@@ -37,10 +37,30 @@ export function toast(text: string, error = false, link?: Notice['link'], warnin
 export function handle(e: unknown) {
   toast(String(e), true)
 }
+
+// Bound the first read even if a WebView IPC reply is lost. Subsequent reads
+// use the service's own timeout so a slow poll doesn't discard an open form.
+function readSnapshot() {
+  const request = api.snapshot()
+  if (snapshot) return request
+  let timer: ReturnType<typeof setTimeout>
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(t('service.timeout')), 10000)
+  })
+  return Promise.race([request, deadline]).finally(() => clearTimeout(timer))
+}
+
+// A slow snapshot must survive the next timer tick or visibility change.
+// Explicit refreshes after edits still supersede any older request.
+let refreshing = false
+export function poll() {
+  if (!refreshing) void refresh()
+}
 export async function refresh() {
   const update = ++counter
+  refreshing = true
   try {
-    const data = await api.snapshot()
+    const data = await readSnapshot()
     if (update === counter) {
       language.system = data.systemLanguage
       language.saved = data.prefs.language
@@ -48,7 +68,9 @@ export async function refresh() {
       ui.fault = ''
     }
   } catch (e) {
-    ui.fault = String(e)
+    if (update === counter) ui.fault = String(e)
+  } finally {
+    if (update === counter) refreshing = false
   }
 }
 export async function run(action: () => Promise<unknown>, message = '') {
