@@ -145,6 +145,7 @@ export type Media = {
   private: boolean
   auto: boolean
   parallel: boolean
+  playbackRevision?: number
   busy: boolean
   ext: string
 }

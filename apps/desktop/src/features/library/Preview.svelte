@@ -18,11 +18,19 @@
     video = $state<HTMLVideoElement>()
   let disposed = false
   let playback: ReturnType<typeof attachMedia> | undefined
+  let playing = true
+  let position = 0
+  let restoring = false
+  let pendingSeek: number | undefined
   let revision = $derived(ui.summary?.revision)
   async function start() {
     if (loading) return
     loading = true
     error = ''
+    playing = true
+    position = 0
+    restoring = false
+    pendingSeek = undefined
     try {
       const path = await api.preview(item.id)
       if (disposed) {
@@ -41,7 +49,43 @@
       loading = false
     }
   }
+  function updateItem(info: Media) {
+    const changed = (info.playbackRevision ?? 0) > (data.playbackRevision ?? 0)
+    data = info
+    if (!changed || !playback || !url || !video || disposed || video.ended) return
+    // Drop decoder buffers that may still contain bytes from the old file.
+    // Only a confirmed replacement triggers a reload, never a generic error.
+    if (!video.error && pendingSeek === undefined) position = video.currentTime
+    pendingSeek = position > 0 ? position : undefined
+    error = ''
+    restoring = true
+    video.autoplay = false
+    video.preload = 'auto'
+    video.load()
+  }
+  function seekWhenReady() {
+    if (pendingSeek === undefined || !video || restoring || !url || disposed) return
+    // Fragmented files may initially report only the first fragment's duration.
+    // Wait for a seekable interval instead of clamping the target to zero.
+    const ranges = video.seekable
+    for (let i = 0; i < ranges.length; i++) {
+      if (ranges.start(i) <= pendingSeek && pendingSeek < ranges.end(i)) {
+        const target = pendingSeek
+        pendingSeek = undefined
+        video.currentTime = target
+        return
+      }
+    }
+  }
+  function restore() {
+    if (!restoring || !video || !url || disposed) return
+    restoring = false
+    seekWhenReady()
+    if (playing) void video.play().catch(() => {})
+  }
   async function stop() {
+    restoring = false
+    pendingSeek = undefined
     const session = playback
     playback = undefined
     const path = url
@@ -63,7 +107,7 @@
     api
       .item(id)
       .then((info) => {
-        if (!cancelled) data = info
+        if (!cancelled) updateItem(info)
       })
       .catch((e) => {
         if (!cancelled) error = String(e)
@@ -99,6 +143,19 @@
             controls
             playsinline
             autoplay
+            onloadedmetadata={restore}
+            ondurationchange={seekWhenReady}
+            onprogress={seekWhenReady}
+            oncanplay={seekWhenReady}
+            onseeking={() => (pendingSeek = undefined)}
+            onplay={() => (playing = true)}
+            onpause={(e) => {
+              if (!restoring && !e.currentTarget.error) playing = false
+            }}
+            ontimeupdate={(e) => {
+              if (!restoring && pendingSeek === undefined && !e.currentTarget.error)
+                position = e.currentTarget.currentTime
+            }}
             onerror={() => (error = t('preview.error'))}
           ></video>
         {:else}
