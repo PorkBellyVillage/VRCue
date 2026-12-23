@@ -1,7 +1,10 @@
+mod skeleton;
+#[cfg(test)]
+mod tests;
 use anyhow::Result;
 use std::{sync::mpsc, time::Duration};
 use tauri::{
-    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Manager, PhysicalPosition, WebviewBuilder, WebviewUrl, WindowBuilder, WindowEvent,
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     webview::PageLoadEvent,
@@ -29,7 +32,7 @@ pub fn show(app: &AppHandle) {
 }
 
 fn open(app: &AppHandle) -> Result<()> {
-    if let Some(window) = app.get_webview_window("main") {
+    if let Some(window) = app.get_window("main") {
         window.unminimize()?;
         window.show()?;
         window.set_focus()?;
@@ -37,54 +40,94 @@ fn open(app: &AppHandle) -> Result<()> {
     }
     let engine = app.state::<Client>();
     let data = engine.paths.runtime.join("WebView2");
-    std::fs::create_dir_all(&data)?;
     let prefs = engine.preferences();
+    open_main(app, data, &prefs)
+}
+
+fn open_main(
+    app: &AppHandle,
+    data: std::path::PathBuf,
+    prefs: &vrcue_core::model::Preferences,
+) -> Result<()> {
     let startup = serde_json::json!({
         "language": i18n::active(),
         "theme": prefs.theme,
         "accent": prefs.accent,
         "reduced": prefs.reduced,
     });
-    let (ready, loaded) = mpsc::sync_channel(1);
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let window = WindowBuilder::new(app, "main")
         .title(text::window_title())
         .visible(false)
-        .initialization_script(format!("window.__VRCUE_STARTUP__ = {startup};"))
-        .on_page_load(move |_, page| {
-            if page.event() == PageLoadEvent::Finished {
-                let _ = ready.try_send(());
-            }
-        })
         .inner_size(1280.0, 820.0)
         .min_inner_size(880.0, 590.0)
         .center()
         .resizable(true)
-        .data_directory(data)
-        .on_navigation(|url| url.host_str() == Some("tauri.localhost") || url.scheme() == "tauri")
         .build()?;
     let result = (|| {
-        #[cfg(windows)]
-        {
-            crate::icons::install(&window)?;
-            let owner = app.clone();
-            window.on_window_event(move |event| {
-                if let tauri::WindowEvent::Focused(focused) = event
-                    && let Some(view) = owner.get_webview_window("main")
-                {
+        let dark = match prefs.theme.as_str() {
+            "dark" => true,
+            "light" => false,
+            _ => window.theme()? == tauri::Theme::Dark,
+        };
+        let background = skeleton::background(dark);
+        window.set_background_color(Some(background))?;
+        crate::icons::install(&window)?;
+        let (ready, loaded) = mpsc::sync_channel(1);
+        let closed = ready.clone();
+        let owner = app.clone();
+        window.on_window_event(move |event| match event {
+            WindowEvent::Destroyed => {
+                let _ = closed.try_send(false);
+            }
+            WindowEvent::Focused(focused) => {
+                if let Some(view) = owner.get_webview("main") {
                     memory_target(&view, !focused);
                 }
+            }
+            _ => {}
+        });
+        skeleton::show(&window, dark)?;
+
+        // Paint the real frame before WebView2 starts. Keep its child just
+        // below the client area until the local page can replace the skeleton.
+        std::fs::create_dir_all(&data)?;
+        let builder = WebviewBuilder::new("main", WebviewUrl::App("index.html".into()))
+            .background_color(background)
+            .focused(false)
+            .auto_resize()
+            .initialization_script(format!("window.__VRCUE_STARTUP__ = {startup};"))
+            .on_page_load(move |_, page| {
+                if page.event() == PageLoadEvent::Finished {
+                    let _ = ready.try_send(true);
+                }
+            })
+            .data_directory(data)
+            .on_navigation(|url| {
+                url.host_str() == Some("tauri.localhost") || url.scheme() == "tauri"
             });
-        }
-        // Only this worker waits for the local document, never the UI thread
-        // or the cache service. Don't leave a failed hidden window registered.
-        loaded
+        let size = window.inner_size()?;
+        let view = window.add_child(builder, PhysicalPosition::new(0, size.height as i32), size)?;
+        // Wait on the worker only. Closing during startup must neither bring
+        // the window back nor hold the tray lock for the entire timeout.
+        if !loaded
             .recv_timeout(Duration::from_secs(10))
-            .map_err(|_| anyhow::anyhow!("WebView2 · {}", text::connection_timeout()))?;
-        window.show()?;
-        window.set_focus()?;
+            .map_err(|_| anyhow::anyhow!("WebView2 · {}", text::connection_timeout()))?
+        {
+            return Ok(());
+        }
+        view.set_position(PhysicalPosition::new(0, 0))?;
+        skeleton::remove(&window)?;
+        if window.is_focused()? {
+            view.set_focus()?;
+        } else {
+            memory_target(&view, true);
+        }
         Ok(())
     })();
     if result.is_err() {
+        if app.get_window("main").is_none() {
+            return Ok(());
+        }
         let _ = window.destroy();
     }
     result
@@ -93,7 +136,7 @@ fn open(app: &AppHandle) -> Result<()> {
 // WebView2 owns the renderer. Ask it to trim inactive pages on its UI thread,
 // leaving the native playback service and older runtimes untouched.
 #[cfg(windows)]
-fn memory_target(view: &tauri::WebviewWindow, inactive: bool) {
+fn memory_target(view: &tauri::Webview, inactive: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
         ICoreWebView2_19,

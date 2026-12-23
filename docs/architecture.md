@@ -21,7 +21,7 @@ flowchart LR
 
 ## 进程与依赖
 
-- `VRCue.exe` 提供 Tauri 单实例托盘、系统对话框和按需创建的 WebView2 管理窗口。失焦时向 WebView2 请求低内存模式，回到前台时恢复常规模式。封面滚出预加载范围后释放图像引用，快照按整体替换。Svelte 页面通过 `lib/api.ts` 使用类型化命令。HLS / DASH 预览和封面按需加载 Shaka Player。
+- `VRCue.exe` 提供 Tauri 单实例托盘、系统对话框和按需创建的 WebView2 管理窗口。打开时原生窗口先绘制静态骨架屏。页面加载完成后，Svelte 接管显示，等首份快照返回后显示概览或重试提示。关窗回到托盘会释放 WebView2。失焦时向 WebView2 请求低内存模式，回到前台时恢复常规模式。封面滚出预加载范围后释放图像引用，快照按整体替换。Svelte 页面通过 `lib/api.ts` 使用类型化命令。HLS / DASH 预览和封面按需加载 Shaka Player。
 - `Tools/VRCueHost.exe` 独占同一便携目录的 SQLite、Tokio 下载任务与本机媒体端口。UI 退出后可继续服务已交付的播放地址，重新打开界面时优先连接原进程。运行中的桌面会监测服务进程并在退出后尝试重启。
 - `Tools/VRCueBridge.exe` 负责核验、接入、更新与还原。装入 VRChat Tools 的副本处理游戏的解析调用。两条命名管道区分管理命令和取流请求，按便携目录隔离，限制本机访问，核对调用进程与服务端路径。播放端口只用于本机媒体读取。
 - 游戏端的可执行文件位于 Windows `LocalLow`，可能以低完整性运行。仅播放管道允许该完整性级别，通过本次登录 SID 限定访问并拒绝远程连接。读取请求前根据 Windows 提供的客户端 PID 核对进程路径与桥接程序的 SHA-256。管理管道单独验证桌面进程，保留普通完整性。管理窗口首次打开、服务进程或接入文件变化以及手动复查时，通过已核验的游戏侧程序检查播放管道与监听端口。详见 [Windows 完整性级别](https://learn.microsoft.com/en-us/windows/win32/secauthz/mandatory-integrity-control) 和 [命名管道的访问控制](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights)。

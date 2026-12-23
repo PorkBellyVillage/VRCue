@@ -23,6 +23,7 @@
   import logo from './assets/logo.svg'
   import night from './assets/logo-dark.svg'
   import Overview from './features/overview/Overview.svelte'
+  import LoadingOverview from './features/overview/LoadingOverview.svelte'
   import Cache from './features/library/Cache.svelte'
   import Sources from './features/sources/Sources.svelte'
   import AlertCenter from './features/logs/AlertCenter.svelte'
@@ -42,7 +43,11 @@
   // The desktop already knows the display preferences before the first snapshot.
   type Startup = NonNullable<typeof ui.appearance> & { language: Language }
   const startup = (window as Window & { __VRCUE_STARTUP__?: Startup }).__VRCUE_STARTUP__
-  if (startup) language.system = startup.language
+  if (startup) {
+    language.system = startup.language
+    // Apply the native palette before buttons mount and start color transitions.
+    applyTheme(startup.theme, startup.accent, startup.reduced)
+  }
 
   const icons = {
     overview: Activity,
@@ -241,7 +246,7 @@
       </div>
     {/key}
   {:else}
-    <div class="empty" role="status">{t('service.load')}</div>
+    <div class="wrap loading"><LoadingOverview /></div>
   {/if}
 </main>
 {#if summary}
@@ -319,10 +324,16 @@
     scrollbar-width: thin;
     min-width: 0;
   }
-  .view {
+  .view,
+  .loading {
     width: calc(min(100vw, 1600px) - 2 * var(--edge));
     padding-inline: 0;
     padding-bottom: 12px;
+  }
+  .loading {
+    height: 100%;
+    overflow: hidden;
+    padding-bottom: 48px;
   }
   header {
     border-bottom: 1px solid var(--line);

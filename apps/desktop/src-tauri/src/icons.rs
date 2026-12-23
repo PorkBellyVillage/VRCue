@@ -2,7 +2,7 @@
 //! The EXE contains a multi-resolution ICO. Ask for the actual display pixels
 //! rather than letting the shell derive a taskbar icon from a caption bitmap.
 use std::sync::Mutex;
-use tauri::{WebviewWindow, WindowEvent, image::Image};
+use tauri::{Window, WindowEvent, image::Image};
 use windows_sys::Win32::{
     System::LibraryLoader::GetModuleHandleW,
     UI::{HiDpi::GetDpiForSystem, WindowsAndMessaging::*},
@@ -45,7 +45,7 @@ fn apply(hwnd: isize, scale: f64, icons: &mut [Option<Icon>; 2]) {
     }
 }
 
-pub fn install(window: &WebviewWindow) -> tauri::Result<()> {
+pub fn install(window: &Window) -> tauri::Result<()> {
     let hwnd = window.hwnd()?.0 as isize;
     let mut icons = [None, None];
     apply(hwnd, window.scale_factor()?, &mut icons);
