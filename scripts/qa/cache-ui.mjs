@@ -1,7 +1,96 @@
 // Run against npm run build. All IPC and requests are local fixtures, including hosts configuration.
 import { chromium } from 'playwright-core'
+import { execFileSync } from 'node:child_process'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+
+// Optional real decoder check. Only the local IPC and media origin are mocked.
+async function checkPlaybackReplacement(page) {
+  const clips = [160, 192, 224].map((width) =>
+    execFileSync(
+      'ffmpeg.exe',
+      [
+        '-v',
+        'error',
+        '-nostdin',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=blue:size=' + width + 'x96:rate=12:duration=20',
+        '-c:v',
+        'libx264',
+        '-threads',
+        '2',
+        '-g',
+        '12',
+        '-movflags',
+        'frag_keyframe+empty_moov+default_base_moof',
+        '-f',
+        'mp4',
+        'pipe:1',
+      ],
+      { windowsHide: true },
+    ),
+  )
+  let version = 0
+  await page.route('https://vrcue.test/fixture.mp4', (route) => {
+    const data = clips[version]
+    const range = /^bytes=(\d+)-(\d*)$/.exec(route.request().headers().range || '')
+    const start = range ? Number(range[1]) : 0
+    const end = Math.min(Number(range?.[2] || data.length - 1), data.length - 1)
+    return route.fulfill({
+      status: range ? 206 : 200,
+      contentType: 'video/mp4',
+      body: data.subarray(start, end + 1),
+      headers: {
+        'cache-control': 'no-store',
+        'accept-ranges': 'bytes',
+        ...(range && { 'content-range': 'bytes ' + start + '-' + end + '/' + data.length }),
+      },
+    })
+  })
+  await page.locator('.entry').filter({ hasText: 'd.mp4' }).locator('.item').click()
+  await page.locator('dialog .launch').click()
+  const video = page.locator('dialog video')
+  await video.evaluate((v) => {
+    window.events = []
+    for (const event of ['pause', 'play', 'loadedmetadata', 'error', 'seeking', 'seeked', 'emptied'])
+      v.addEventListener(event, () =>
+        window.events.push([event, v.videoWidth, v.paused, v.currentTime, v.duration, v.autoplay]),
+      )
+  })
+  await page.waitForFunction(() => {
+    const v = document.querySelector('dialog video')
+    return v.currentTime > 0.1 && v.seekable.length && v.seekable.end(0) > 4
+  })
+  await video.evaluate((v) => (v.currentTime = 4))
+  await page.waitForFunction(() => document.querySelector('dialog video').currentTime > 4)
+  version++
+  await page.evaluate(() => window.replaceVideo())
+  await page.waitForFunction(
+    () => {
+      const v = document.querySelector('dialog video')
+      return v.videoWidth === 192 && !v.paused && v.currentTime > 4 && !v.seeking
+    },
+    null,
+    { timeout: 3500 },
+  )
+  const paused = await video.evaluate((v) => {
+    v.pause()
+    return v.currentTime
+  })
+  version++
+  await page.evaluate(() => window.replaceVideo())
+  await page.waitForFunction(() => {
+    const v = document.querySelector('dialog video')
+    return v.videoWidth === 224 && v.paused && v.currentTime > 4 && !v.seeking
+  })
+  assert(Math.abs((await video.evaluate((v) => v.currentTime)) - paused) < 0.15)
+  assert.equal(await page.evaluate(() => window.calls.filter(([op]) => op === 'make_preview').length), 1)
+  await page.keyboard.press('Escape')
+  await page.waitForFunction(() => window.calls.some(([op]) => op === 'revoke_preview'))
+  console.log('PASS confirmed replacements restore preview time and preserve play/pause on one URL')
+}
 
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 try {
@@ -79,6 +168,11 @@ try {
       busy: i === 3,
     }))
     window.calls = []
+    window.replaceVideo = () => {
+      const item = items.find((m) => m.id === 'd')
+      item.playbackRevision = (item.playbackRevision || 0) + 1
+      summary.revision++
+    }
     let cancel
     window.__TAURI_INTERNALS__ = {
       invoke: async (op, args) => {
@@ -150,6 +244,12 @@ try {
             }
           case 'library':
             return { items, total: items.length }
+          case 'item':
+            return structuredClone(items.find((m) => m.id === args.id))
+          case 'make_preview':
+            return 'https://vrcue.test/fixture.mp4'
+          case 'revoke_preview':
+            return
           case 'clean_invalid':
             if (!args.dry) {
               items = items.slice(1)
@@ -171,11 +271,27 @@ try {
   await page.locator('main [role=status]').waitFor({ timeout: 2000 })
   assert.equal(await page.locator('main [role=status]').innerText(), '正在加载缓存索引…')
   assert.equal(await page.locator('html').getAttribute('data-tone'), 'dark')
+  const skeleton = page.locator('main .skeleton')
+  assert.equal(await skeleton.locator('.entry').count(), 4)
+  assert.equal(await skeleton.locator('.chart').isVisible(), true)
+  for (const [width, height] of [
+    [880, 590],
+    [1250, 780],
+  ]) {
+    await page.setViewportSize({ width, height })
+    assert.equal(
+      await page
+        .locator('main')
+        .evaluate((el) => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight),
+      true,
+    )
+  }
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await page.waitForTimeout(1200)
   assert.equal(await page.evaluate(() => window.calls.filter(([op]) => op === 'snapshot').length), 1)
   await page.evaluate(() => window.releaseSnapshot())
   await page.locator('dialog').waitFor()
+  assert.equal(await skeleton.count(), 0)
   console.log('PASS slow initial snapshot renders loading state without overlapping polls')
   await page.goto('https://vrcue.test/?timeout')
   await page.locator('dialog').waitFor({ timeout: 15000 })
@@ -201,6 +317,11 @@ try {
   await page.locator('.disclosure').click()
   await page.locator('.details .spread').waitFor({ state: 'detached' })
   await click('缓存文件')
+  if (process.argv.includes('--playback'))
+    await checkPlaybackReplacement(page).catch(async (err) => {
+      console.log(await page.evaluate(() => window.events))
+      throw err
+    })
   await click('清理失效缓存')
   await click('确认清理')
   await page.locator('dialog').waitFor({ state: 'detached' })
