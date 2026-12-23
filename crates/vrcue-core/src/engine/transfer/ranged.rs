@@ -1,6 +1,6 @@
 //! Strong-validator byte-range fetching. The only writer commits each verified
 //! block, while any number of playback leases can read the flushed ranges.
-use super::{Core, MAX_ATTEMPTS};
+use super::{Core, MAX_ATTEMPTS, Stream};
 use crate::i18n::{event, text};
 use crate::{
     model::BLOCK,
@@ -9,18 +9,24 @@ use crate::{
 use anyhow::{Context, Result, bail, ensure};
 use bytes::{Bytes, BytesMut};
 use futures_util::{StreamExt, stream::FuturesUnordered};
+use reqwest::Response;
 use std::collections::{BTreeSet, HashSet};
 use std::io::SeekFrom;
 use std::time::{Duration, Instant};
 use tokio::fs::File;
 use tokio::io::{AsyncSeekExt, AsyncWriteExt};
 
+enum Block {
+    Verified(u64, Bytes),
+    Unusable(Box<Response>),
+}
+
 impl Core {
     pub(super) async fn ranged(
         &self,
         id: &str,
         file: &mut File,
-        probe: &Probe,
+        probe: &mut Probe,
         mut done: BTreeSet<u64>,
     ) -> Result<()> {
         let total = probe.size.div_ceil(BLOCK);
@@ -56,7 +62,40 @@ impl Core {
                 flight.insert(index);
                 pending.push(self.fetch_block(id, &probe.target, index, probe.size, &probe.etag));
             }
-            let (index, chunk) = pending.next().await.context(text::no_segment())??;
+            let (index, chunk) = match pending.next().await.context(text::no_segment())?? {
+                Block::Verified(index, chunk) => (index, chunk),
+                Block::Unusable(response) => {
+                    drop(pending);
+                    // A partial 206 cannot supply a replacement video.
+                    probe.ranged = false;
+                    probe.etag.clear();
+                    let message = if response.status() == 200 {
+                        probe.first = Some(*response);
+                        event::range_ignored(&id[..8])
+                    } else {
+                        drop(response);
+                        event::range_unverified(&id[..8])
+                    };
+                    self.logs.info("download", message);
+                    // A second player joining during fallback must not receive
+                    // an unverified old header. Keep the blocks for in-place
+                    // comparisons and publish again as the full GET arrives.
+                    file.rewind().await?;
+                    self.store.lock().update(id, |m| {
+                        m.saved = 0;
+                        m.blocks.clear();
+                        m.validator.clear();
+                    })?;
+                    self.signal();
+                    let source = if done.is_empty() {
+                        Stream::Single(probe)
+                    } else {
+                        Stream::Replay(probe, done)
+                    };
+                    self.download_stream(id, file, 0, source).await?;
+                    return Ok(());
+                }
+            };
             flight.remove(&index);
             file.seek(SeekFrom::Start(index * BLOCK)).await?;
             file.write_all(&chunk).await?;
@@ -86,7 +125,7 @@ impl Core {
         index: u64,
         size: u64,
         etag: &str,
-    ) -> Result<(u64, Bytes)> {
+    ) -> Result<Block> {
         let _slot = self.block_slots.acquire().await?;
         let start = BLOCK * index;
         let end = (start + BLOCK).min(size) - 1;
@@ -104,10 +143,9 @@ impl Core {
                 continue;
             }
             network::check_status(response.status().as_u16())?;
-            ensure!(
-                response.status().as_u16() == 206 && network::strong_etag(&response) == etag,
-                text::version_changed()
-            );
+            if response.status() != 206 || network::strong_etag(&response) != etag {
+                return Ok(Block::Unusable(Box::new(response)));
+            }
             ensure!(
                 network::range_details(&response)? == (start, end, size),
                 text::wrong_segment()
@@ -124,7 +162,7 @@ impl Core {
                 chunk.extend_from_slice(&bytes);
             }
             if chunk.len() == expected {
-                return Ok((index, chunk.freeze()));
+                return Ok(Block::Verified(index, chunk.freeze()));
             }
             if attempt < MAX_ATTEMPTS {
                 let warning = {

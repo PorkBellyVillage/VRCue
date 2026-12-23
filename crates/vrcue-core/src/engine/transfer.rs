@@ -177,7 +177,7 @@ impl Core {
             }
             let mut opts = std::fs::OpenOptions::new();
             // A retry compares bytes already exposed to active playback leases.
-            opts.write(true).read(!probe.ranged);
+            opts.write(true).read(true);
             if new_entry || !path.try_exists()? {
                 opts.create_new(true);
             } else {
@@ -196,14 +196,14 @@ impl Core {
         self.signal();
         if let Some(plan) = probe.plan.take() {
             self.segmented(id, &mut file, plan, &p).await?;
-        } else if !probe.ranged {
+        } else if probe.ranged {
+            self.logs
+                .info("download", event::ranges(&id[..8], p.threads, blocks.len()));
+            self.ranged(id, &mut file, &mut probe, blocks).await?;
+        } else {
             self.logs.info("download", event::single(&id[..8]));
             self.download_stream(id, &mut file, 0, Stream::Single(&mut probe))
                 .await?;
-        } else {
-            self.logs
-                .info("download", event::ranges(&id[..8], p.threads, blocks.len()));
-            self.ranged(id, &mut file, &probe, blocks).await?;
         }
         file.sync_all().await?;
         let actual = file.metadata().await?.len();

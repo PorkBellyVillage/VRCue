@@ -266,28 +266,63 @@ fn format(resp: &Response, url: &Url) -> Result<(&'static str, &'static str)> {
     })
 }
 impl Probe {
-    /// Reuse a GET made for a server without HEAD. A weak validator never
-    /// permits joining multiple responses, even when Range is advertised.
+    fn whole_size(&self, response: &Response) -> Result<Option<u64>> {
+        check_status(response.status().as_u16())?;
+        let (ext, _) = format(response, &self.target.url)?;
+        ensure!(self.ext == ext, text::video_size_changed());
+        let len = if response.status() == 206 {
+            let (a, b, len) = range_details(response)?;
+            ensure!(a == 0 && b + 1 == len, text::range_changed());
+            ensure!(
+                response.content_length().is_none_or(|n| n == len),
+                text::video_size_changed()
+            );
+            Some(len)
+        } else {
+            ensure!(
+                !response.headers().contains_key(header::CONTENT_RANGE),
+                text::range_changed()
+            );
+            response.content_length()
+        };
+        ensure!(
+            len.is_none_or(|n| n > 0 && n <= 2 * 1024u64.pow(4)),
+            text::video_size_changed()
+        );
+        Ok(len)
+    }
+
+    /// A 200 returned to Range with a different length might just be a
+    /// mislabelled slice. Confirm with a plain GET before replacing anything.
+    pub(crate) async fn replay(&mut self) -> Result<Response> {
+        if let Some(response) = self.first.take()
+            && self.whole_size(&response)?.is_none_or(|n| n == self.size)
+        {
+            return Ok(response);
+        }
+        let response = self.target.whole().await?;
+        self.whole_size(&response)?;
+        Ok(response)
+    }
+
+    /// Reuse a complete GET when HEAD or Range was ignored. A weak validator
+    /// never permits joining multiple responses, even when Range is advertised.
     pub async fn sequential(&mut self) -> Result<Response> {
         let response = match self.first.take() {
             Some(r) => r,
             None => self.target.whole().await?,
         };
-        check_status(response.status().as_u16())?;
-        if response.status().as_u16() == 206 {
-            let (a, b, len) = range_details(&response)?;
-            ensure!(a == 0 && b + 1 == len, text::range_changed());
-        }
-        let (ext, _) = format(&response, &self.target.url)?;
-        ensure!(self.ext == ext, text::video_size_changed());
+        let size = self.whole_size(&response)?;
         ensure!(
-            self.size == 0 || response.content_length().is_none_or(|n| n == self.size),
+            self.size == 0 || size.is_none_or(|n| n == self.size),
             text::video_size_changed()
         );
+        let tag = strong_etag(&response);
         ensure!(
-            self.etag.is_empty() || strong_etag(&response) == self.etag,
+            self.etag.is_empty() || tag == self.etag,
             text::version_changed()
         );
+        self.etag = tag;
         Ok(response)
     }
 }

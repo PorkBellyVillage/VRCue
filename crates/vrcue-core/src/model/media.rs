@@ -1,6 +1,33 @@
 use super::{BLOCK, Catalog, PERSIST, Source, now};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use std::{
+    collections::BTreeSet,
+    sync::{Arc, OnceLock},
+};
+use uuid::Uuid;
+
+/// Shared by the writer and all responses opened against this representation.
+/// A completed comparison publishes the common prefix exactly once, before
+/// the writer can truncate the file. The next version has its own HTTP tag.
+#[derive(Default)]
+pub(crate) struct PlaybackVersion {
+    pub revision: u64,
+    tag: OnceLock<Uuid>,
+    pub common_prefix: OnceLock<u64>,
+}
+
+impl PlaybackVersion {
+    pub fn etag(&self) -> String {
+        format!("\"{}\"", self.tag.get_or_init(Uuid::new_v4).simple())
+    }
+
+    pub fn next(&self) -> Arc<Self> {
+        Arc::new(Self {
+            revision: self.revision + 1,
+            ..Self::default()
+        })
+    }
+}
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -27,6 +54,8 @@ pub struct Media {
     /// Stream bytes reserved before a write, including unpublished segments.
     #[serde(skip)]
     pub(crate) reserved: u64,
+    #[serde(skip)]
+    pub(crate) playback: Arc<PlaybackVersion>,
     pub status: Status,
     pub error: String,
     pub ext: String,
@@ -66,6 +95,7 @@ impl Media {
             size: 0,
             saved: 0,
             reserved: 0,
+            playback: Default::default(),
             status: Status::Queued,
             error: String::new(),
             ext: "mp4".into(),

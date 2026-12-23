@@ -6,6 +6,7 @@ mod preferences;
 pub use crate::sources::Source;
 use anyhow::{Result, ensure};
 pub use catalog::{Catalog, Domain, Group, GroupChange, normalize_host};
+pub(crate) use media::PlaybackVersion;
 pub use media::{Media, Status};
 pub use preferences::Preferences;
 use sha2::{Digest, Sha256};

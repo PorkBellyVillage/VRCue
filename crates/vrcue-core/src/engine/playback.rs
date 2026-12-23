@@ -220,7 +220,7 @@ async fn serve(
             .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, origin);
         res.headers_mut().insert(
             header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            header::HeaderValue::from_static("Content-Range, Accept-Ranges, Content-Length"),
+            header::HeaderValue::from_static("Content-Range, Accept-Ranges, Content-Length, ETag"),
         );
     }
     res
@@ -257,7 +257,7 @@ async fn serve_media(core: Arc<Core>, method: Method, uri: Uri, headers: HeaderM
             }
         }
     }
-    let Ok(lease) = Lease::new(core.clone(), id.clone(), kind.clone(), access) else {
+    let Ok(mut lease) = Lease::new(core.clone(), id.clone(), kind.clone(), access) else {
         if kind == "vrchat"
             && core
                 .store
@@ -270,79 +270,97 @@ async fn serve_media(core: Arc<Core>, method: Method, uri: Uri, headers: HeaderM
         }
         return StatusCode::FORBIDDEN.into_response();
     };
-    let Ok(Ok(target)) = tokio::time::timeout(Duration::from_secs(85), lease.ready(name)).await
-    else {
-        return retry();
-    };
-    let (offset, size, mime, hit, part) = match target {
-        ReadTarget::Document { mime, body } => {
-            return document(&method, &mime, &body)
-                .unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response());
+    // Keep the same authorized lease and one deadline across a replacement.
+    // A changed file can invalidate both a suffix offset and Content-Length.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(85);
+    for _ in 0..2 {
+        let Ok(Ok(target)) = tokio::time::timeout_at(deadline, lease.ready(name)).await else {
+            return retry();
+        };
+        let (offset, size, mime, hit, part) = match target {
+            ReadTarget::Document { mime, body } => {
+                return document(&method, &mime, &body)
+                    .unwrap_or_else(|_| StatusCode::SERVICE_UNAVAILABLE.into_response());
+            }
+            ReadTarget::Media {
+                offset,
+                size,
+                mime,
+                hit,
+                part,
+            } => (offset, size, mime, hit, part),
+        };
+        let mut res = Response::builder()
+            .header(header::CONTENT_TYPE, mime)
+            .header(header::CACHE_CONTROL, "private, no-store")
+            .header("X-Content-Type-Options", "nosniff");
+        let mut start = 0;
+        let mut stop = None;
+        if size > 0 {
+            res = res.header(header::ACCEPT_RANGES, "bytes");
+            let etag = (!part).then(|| lease.etag());
+            if let Some(tag) = &etag {
+                res = res.header(header::ETAG, tag);
+            }
+            // If a player retries a stale If-Range, restart it with a full 200.
+            let range_valid = part
+                || headers.get(header::IF_RANGE).is_none_or(|value| {
+                    etag.as_ref()
+                        .is_some_and(|tag| value.as_bytes() == tag.as_bytes())
+                });
+            let mut end = size;
+            if method == Method::GET
+                && range_valid
+                && let Some(h) = headers.get(header::RANGE)
+            {
+                let Some((a, b)) = parse_range(h.to_str().unwrap_or(""), size) else {
+                    return res
+                        .status(416)
+                        .header(header::CONTENT_RANGE, format!("bytes */{size}"))
+                        .body(Body::empty())
+                        .unwrap();
+                };
+                start = a;
+                end = b;
+                res = res
+                    .status(206)
+                    .header(header::CONTENT_RANGE, format!("bytes {a}-{}/{size}", b - 1));
+            }
+            res = res.header(header::CONTENT_LENGTH, end - start);
+            stop = Some(end);
+        } else {
+            res = res.header(header::ACCEPT_RANGES, "none");
         }
-        ReadTarget::Media {
-            offset,
-            size,
-            mime,
-            hit,
-            part,
-        } => (offset, size, mime, hit, part),
-    };
-    let mut res = Response::builder()
-        .header(header::CONTENT_TYPE, mime)
-        .header(header::CACHE_CONTROL, "private, no-store")
-        .header("X-Content-Type-Options", "nosniff");
-    let mut start = 0;
-    let mut stop = None;
-    if size > 0 {
-        res = res.header(header::ACCEPT_RANGES, "bytes");
-        let mut end = size;
-        if method == Method::GET
-            && let Some(h) = headers.get(header::RANGE)
-        {
-            let Some((a, b)) = parse_range(h.to_str().unwrap_or(""), size) else {
-                return res
-                    .status(416)
-                    .header(header::CONTENT_RANGE, format!("bytes */{size}"))
-                    .body(Body::empty())
-                    .unwrap();
-            };
-            start = a;
-            end = b;
-            res = res
-                .status(206)
-                .header(header::CONTENT_RANGE, format!("bytes {a}-{}/{size}", b - 1));
+        if method == Method::HEAD {
+            return res.body(Body::empty()).unwrap();
         }
-        res = res.header(header::CONTENT_LENGTH, end - start);
-        stop = Some(end);
-    } else {
-        res = res.header(header::ACCEPT_RANGES, "none");
-    }
-    if method == Method::HEAD {
-        return res.body(Body::empty()).unwrap();
-    }
-    if !part {
-        lease.schedule(start);
-    }
-    if kind == "vrchat"
-        && !hit
-        && !matches!(tokio::time::timeout(Duration::from_secs(85),lease.available(offset.saturating_add(start))).await,Ok(Ok(n)) if n>0)
-    {
-        return retry();
-    }
-    match lease
-        .stream(
-            start.saturating_add(offset),
-            stop.map(|end| end.saturating_add(offset)),
-            hit,
+        if !part {
+            lease.schedule(start);
+        }
+        match tokio::time::timeout_at(
+            deadline,
+            lease.open(
+                start.saturating_add(offset),
+                stop.map(|end| end.saturating_add(offset)),
+                size,
+            ),
         )
         .await
-    {
-        Err(e) => {
-            core.logs.error("playback", e.to_string());
-            StatusCode::GONE.into_response()
+        {
+            Ok(Ok(Some(reader))) => return res.body(reader.stream(lease, hit)).unwrap(),
+            Ok(Ok(None)) => continue,
+            Ok(Err(e)) => {
+                core.logs.error("playback", e.to_string());
+                return if hit {
+                    StatusCode::GONE.into_response()
+                } else {
+                    retry()
+                };
+            }
+            Err(_) => return retry(),
         }
-        Ok(body) => res.body(body).unwrap(),
     }
+    retry()
 }
 
 #[cfg(test)]

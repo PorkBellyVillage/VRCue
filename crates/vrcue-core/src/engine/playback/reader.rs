@@ -2,7 +2,7 @@
 //! Reader cancellation automatically releases the lease when the body drops.
 use super::Core;
 use crate::i18n::{event, text};
-use crate::model::{BLOCK, Status};
+use crate::model::{BLOCK, PlaybackVersion, Status};
 use anyhow::{Context, Result, bail, ensure};
 use axum::body::Body;
 use std::{
@@ -30,10 +30,21 @@ pub(super) enum ReadTarget {
 }
 pub(super) struct Lease {
     core: Arc<Core>,
+    version: Arc<PlaybackVersion>,
     id: String,
     kind: String,
     access: Option<Arc<vrcue_bridge::protocol::Access>>,
 }
+pub(super) struct Reader {
+    file: File,
+    start: u64,
+    cursor: u64,
+    stop: Option<u64>,
+    size: u64,
+    buf: Vec<u8>,
+    first: usize,
+}
+
 impl Lease {
     pub(super) fn new(
         core: Arc<Core>,
@@ -41,7 +52,7 @@ impl Lease {
         kind: String,
         access: Option<Arc<vrcue_bridge::protocol::Access>>,
     ) -> Result<Self> {
-        {
+        let version = {
             let mut s = core.store.lock();
             let m = s.get(&id)?;
             ensure!(
@@ -60,11 +71,14 @@ impl Lease {
                     m.error.clear()
                 })?;
             }
+            let version = s.get(&id)?.playback.clone();
             *s.leases.entry(id.clone()).or_default() += 1;
-        }
+            version
+        };
         core.wake.notify_one();
         Ok(Self {
             core,
+            version,
             id,
             kind,
             access,
@@ -84,7 +98,11 @@ impl Lease {
             }
         }
     }
-    pub(super) async fn ready(&self, name: &str) -> Result<ReadTarget> {
+    pub(super) fn etag(&self) -> String {
+        self.version.etag()
+    }
+
+    pub(super) async fn ready(&mut self, name: &str) -> Result<ReadTarget> {
         let mut changed = self.core.changed.subscribe();
         loop {
             {
@@ -101,6 +119,7 @@ impl Lease {
                             text::public_only()
                         );
                         let hit = m.status == Status::Complete;
+                        self.version = m.playback.clone();
                         let Some(index) = &m.playlist else {
                             ensure!(
                                 vrcue_bridge::protocol::media_file(name),
@@ -145,25 +164,29 @@ impl Lease {
             tokio::select! {_=changed.changed()=>{},_=self.core.shutdown.cancelled()=>bail!(text::server_closed())}
         }
     }
-    pub(super) async fn available(&self, pos: u64) -> Result<u64> {
+    // None means the representation changed, not EOF or a network failure.
+    async fn available(&self, pos: u64) -> Result<Option<u64>> {
         let mut changed = self.core.changed.subscribe();
         loop {
             {
                 let s = self.core.store.lock();
+                if self.version.common_prefix.get().is_some() {
+                    return Ok(None);
+                }
                 let m = s.get(&self.id)?;
                 ensure!(
                     !m.private || (self.access.is_none() && s.private_access(&self.kind)),
                     text::access_revoked()
                 );
                 if m.status == Status::Complete {
-                    return Ok(m.size.saturating_sub(pos));
+                    return Ok(Some(m.size.saturating_sub(pos)));
                 }
                 ensure!(m.status == Status::Downloading, text::interrupted());
                 if m.validator.is_empty() && m.saved > pos {
-                    return Ok(m.saved - pos);
+                    return Ok(Some(m.saved - pos));
                 }
                 if m.has_block(pos / BLOCK) {
-                    return Ok(((pos / BLOCK + 1) * BLOCK).min(m.size) - pos);
+                    return Ok(Some(((pos / BLOCK + 1) * BLOCK).min(m.size) - pos));
                 }
             }
             self.schedule(pos);
@@ -193,7 +216,14 @@ impl Lease {
         };
         self.core.logs.info("playback", message);
     }
-    pub(super) async fn stream(self, start: u64, stop: Option<u64>, hit: bool) -> Result<Body> {
+    /// Fetch the first buffer before committing headers. A version change here
+    /// can still re-evaluate even a suffix range against the new file length.
+    pub(super) async fn open(
+        &self,
+        start: u64,
+        stop: Option<u64>,
+        size: u64,
+    ) -> Result<Option<Reader>> {
         let path = {
             let s = self.core.store.lock();
             let m = s.get(&self.id)?;
@@ -201,33 +231,92 @@ impl Lease {
         };
         let mut file = File::open(path).await.context(text::local_read())?;
         file.seek(SeekFrom::Start(start)).await?;
-        let stream = async_stream::stream! {
-            let lease = self;
-            let mut cursor = start;
-            let mut buf = vec![0u8; 128 * 1024];
-            while stop.is_none_or(|end| cursor < end) {
-                let next = tokio::time::timeout(Duration::from_secs(90), lease.available(cursor));
-                let cap = match next.await {
-                    Ok(Ok(0)) => break,
-                    Ok(Ok(n)) => n,
+        let mut reader = Reader {
+            file,
+            start,
+            cursor: start,
+            stop,
+            size,
+            buf: Vec::new(),
+            first: 0,
+        };
+        let Some(n) = reader.read(self).await? else {
+            return Ok(None);
+        };
+        ensure!(n > 0, text::segment_read());
+        reader.first = n;
+        Ok(Some(reader))
+    }
+}
+
+impl Reader {
+    async fn read(&mut self, lease: &Lease) -> Result<Option<usize>> {
+        let Some(cap) = lease.available(self.cursor).await? else {
+            return Ok(None);
+        };
+        let remaining = self.stop.map_or(u64::MAX, |end| end - self.cursor);
+        let n = cap.min(128 * 1024).min(remaining) as usize;
+        if self.buf.len() < n {
+            self.buf.resize(n, 0);
+        }
+        let result = self.file.read_exact(&mut self.buf[..n]).await;
+        // A concurrent truncation can return EOF or bytes from the new
+        // version. Discard either result and re-seek to the unsent cursor.
+        if lease.version.common_prefix.get().is_some() {
+            return Ok(None);
+        }
+        result?;
+        Ok(Some(n))
+    }
+
+    async fn resume(&mut self, lease: &mut Lease) -> Result<usize> {
+        {
+            let s = lease.core.store.lock();
+            let m = s.get(&lease.id)?;
+            let prefix = lease
+                .version
+                .common_prefix
+                .get()
+                .context(text::interrupted())?;
+            // Headers are already on the wire. The entire delivered interval
+            // must have been compared equal and the advertised total must hold.
+            ensure!(
+                m.playback.revision == lease.version.revision + 1
+                    && m.size == self.size
+                    && self.cursor <= *prefix,
+                text::interrupted()
+            );
+            lease.version = m.playback.clone();
+        }
+        self.file.seek(SeekFrom::Start(self.cursor)).await?;
+        self.read(lease).await?.context(text::interrupted())
+    }
+
+    pub(super) fn stream(mut self, mut lease: Lease, hit: bool) -> Body {
+        Body::from_stream(async_stream::stream! {
+            let mut n = self.first;
+            lease.account_first_read(hit, self.start);
+            loop {
+                self.cursor += n as u64;
+                lease.core.delivered.fetch_add(n as u64, Ordering::Relaxed);
+                yield Ok::<_, std::io::Error>(bytes::Bytes::copy_from_slice(&self.buf[..n]));
+                if self.stop == Some(self.cursor) { break; }
+                let next = async {
+                    match self.read(&lease).await? {
+                        Some(n) => Ok(n),
+                        None => self.resume(&mut lease).await,
+                    }
+                };
+                match tokio::time::timeout(Duration::from_secs(90), next).await {
+                    Ok(Ok(0)) if self.stop.is_none() => break,
+                    Ok(Ok(bytes)) if bytes > 0 => n = bytes,
                     _ => {
                         yield Err(std::io::Error::other(text::segment_read()));
                         break;
                     }
-                };
-                let remaining = stop.map_or(u64::MAX, |end| end - cursor);
-                let n = cap.min(buf.len() as u64).min(remaining) as usize;
-                if let Err(e) = file.read_exact(&mut buf[..n]).await {
-                    yield Err(e);
-                    break;
                 }
-                if cursor == start { lease.account_first_read(hit, start) }
-                cursor += n as u64;
-                lease.core.delivered.fetch_add(n as u64, Ordering::Relaxed);
-                yield Ok::<_, std::io::Error>(bytes::Bytes::copy_from_slice(&buf[..n]));
             }
-        };
-        Ok(Body::from_stream(stream))
+        })
     }
 }
 impl Drop for Lease {

@@ -104,6 +104,8 @@ pub struct MediaView {
     pub auto: bool,
     pub ext: String,
     pub parallel: bool,
+    #[serde(default)]
+    pub playback_revision: u64,
     pub busy: bool,
 }
 
@@ -132,6 +134,7 @@ impl MediaView {
             auto: m.auto,
             ext: m.ext.clone(),
             parallel: !m.validator.is_empty(),
+            playback_revision: m.playback.revision,
             busy: s.flights.contains_key(&m.id),
         }
     }

@@ -33,6 +33,7 @@ struct Origin {
     range_bytes: Arc<AtomicUsize>,
     gate: watch::Receiver<bool>,
     first: Arc<AtomicUsize>,
+    whole: Arc<AtomicUsize>,
 }
 async fn video(
     State(mut s): State<Origin>,
@@ -42,6 +43,9 @@ async fn video(
 ) -> Response<Body> {
     if method != axum::http::Method::HEAD {
         s.calls.fetch_add(1, Ordering::SeqCst);
+        if !h.contains_key(header::RANGE) {
+            s.whole.fetch_add(1, Ordering::SeqCst);
+        }
     }
     if mode == "landing" {
         return Response::builder()
@@ -92,13 +96,41 @@ async fn video(
     if mode == "broken" {
         return response.status(403).body(Body::empty()).unwrap();
     }
-    if mode == "full" || mode == "nohead" {
+    if mode == "badwhole" {
+        return response.body(Body::from("new version")).unwrap();
+    }
+    if matches!(mode.as_str(), "resized" | "larger") && !h.contains_key(header::RANGE) {
+        let len = if mode == "larger" {
+            s.body.len() + 8192
+        } else {
+            2 * BLOCK as usize + 100
+        };
+        return response.body(Body::from(vec![37; len])).unwrap();
+    }
+    let response = match mode.as_str() {
+        "ignored" | "untagged" => Response::builder().header("Content-Type", "video/mp4"),
+        "retagged" => Response::builder()
+            .header("Content-Type", "video/mp4")
+            .header("ETag", "\"build-2\""),
+        _ => response,
+    };
+    if matches!(
+        mode.as_str(),
+        "full" | "nohead" | "ignored" | "ignoredretry"
+    ) || (matches!(
+        mode.as_str(),
+        "untagged" | "retagged" | "lateuntagged" | "latecut" | "sparsecut" | "sparsetailcut"
+    ) && !h.contains_key(header::RANGE))
+    {
         let full = s.body;
         let size = full.len();
+        let interrupted = mode == "ignoredretry" && h.contains_key(header::RANGE);
         let data = async_stream::stream! {
             yield Ok::<_,std::io::Error>(full.slice(..128*1024));
             let _=s.gate.wait_for(|b|*b).await;
-            yield Ok(full.slice(128*1024..));
+            if !interrupted {
+                yield Ok(full.slice(128*1024..));
+            }
         };
         return response
             .status(200)
@@ -119,13 +151,72 @@ async fn video(
                 .unwrap();
         }
     }
-    if a > 0 && mode != "change" {
+    let sparse = mode.starts_with("sparse");
+    let available = (a == 0 && mode != "sparseonly")
+        || if mode == "sparselast" {
+            b + 1 == s.body.len()
+        } else {
+            sparse && a == 2 * BLOCK as usize
+        };
+    if !available {
         let _ = s.gate.wait_for(|b| *b).await;
     }
-    if a > 0 && mode == "change" {
+    if !available && matches!(mode.as_str(), "resized" | "larger") {
+        // Confirm a different length with a fresh, unconditional request.
+        return response.body(Body::from(vec![99; BLOCK as usize])).unwrap();
+    }
+    if a > 0 && mode == "lateuntagged" {
+        return Response::builder()
+            .status(206)
+            .header("Content-Type", "video/mp4")
+            .header("Content-Range", format!("bytes {a}-{b}/{}", s.body.len()))
+            .body(Body::from(s.body.slice(a..=b)))
+            .unwrap();
+    }
+    if !available
+        && (sparse
+            || matches!(
+                mode.as_str(),
+                "change" | "changehold" | "lateignored" | "latecut"
+            ))
+    {
+        let size = s.body.len();
+        let data = if mode == "change" {
+            // Same length, different bytes in an already delivered block.
+            Body::from(vec![42; size])
+        } else if mode == "changehold" {
+            Body::from_stream(async_stream::stream! {
+                let _ = s.gate.wait_for(|b| !*b).await;
+                yield Ok::<_, std::io::Error>(vec![42; size]);
+            })
+        } else if mode == "sparsechange" {
+            let mut changed = s.body.to_vec();
+            changed[2 * BLOCK as usize + 11] ^= 1;
+            Body::from(changed)
+        } else if mode == "sparseslow" {
+            let split = BLOCK as usize + 8192;
+            Body::from_stream(async_stream::stream! {
+                yield Ok::<_, std::io::Error>(s.body.slice(..split));
+                let _ = s.gate.wait_for(|b| !*b).await;
+                yield Ok(s.body.slice(split..));
+            })
+        } else if matches!(mode.as_str(), "latecut" | "sparsecut" | "sparsetailcut") {
+            let cut = match mode.as_str() {
+                "sparsetailcut" => 3 * BLOCK as usize + 128 * 1024,
+                "sparsecut" => 2 * BLOCK as usize,
+                _ => 16 * 1024,
+            };
+            Body::from_stream(async_stream::stream! {
+                yield Ok::<_, std::io::Error>(s.body.slice(..cut));
+                sleep(Duration::from_millis(20)).await;
+            })
+        } else {
+            Body::from(s.body)
+        };
         return response
             .status(200)
-            .body(Body::from("new version"))
+            .header(header::CONTENT_LENGTH, size)
+            .body(data)
             .unwrap();
     }
     // Measure bytes, including any unexpected metadata probe.
@@ -169,6 +260,7 @@ async fn setup() -> Result<Setup> {
         range_bytes: Arc::default(),
         gate,
         first: Arc::default(),
+        whole: Arc::default(),
     };
     let routes = Router::new()
         .route("/{mode}", get(video))
@@ -404,16 +496,312 @@ async fn sequential_bounds_attempts_and_rejects_changed_prefix_or_access_denial(
 }
 
 #[tokio::test]
-async fn changed_version_is_not_spliced() -> Result<()> {
+async fn ignored_range_streams_one_response_to_two_readers_before_eof() -> Result<()> {
+    let t = setup().await?;
+    let id = t.core.add(&format!("{}/ignored", t.url), "clip", None)?;
+    let link = t.core.session(&id, true)?;
+    let read = |range| t.client.get(&link).header("Range", range).send();
+    let (a, b) = tokio::join!(read("bytes=0-512"), read("bytes=128-1023"));
+    assert_eq!(a?.bytes().await?, t.upstream.body.slice(..513));
+    assert_eq!(b?.bytes().await?, t.upstream.body.slice(128..1024));
+    let item = t.core.item(&id)?;
+    assert!(!item.parallel && item.saved < item.size);
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+    t.release.send(true)?;
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(
+        t.client.get(link).send().await?.bytes().await?,
+        t.upstream.body
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn interrupted_range_fallback_replays_the_visible_prefix() -> Result<()> {
+    let t = setup().await?;
+    let id = t.core.add(&format!("{}/ignoredretry", t.url), "", None)?;
+    let link = t.core.session(&id, true)?;
+    let mut reading = t.client.get(link).send().await?;
+    let mut bytes = reading.chunk().await?.unwrap().to_vec();
+    t.release.send(true)?;
+    while let Some(chunk) = reading.chunk().await? {
+        bytes.extend_from_slice(&chunk);
+    }
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(bytes, t.upstream.body);
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unverifiable_ranges_restart_once_without_splicing() -> Result<()> {
+    for mode in ["untagged", "retagged"] {
+        let t = setup().await?;
+        t.release.send(true)?;
+        let id = t.core.add(&format!("{}/{mode}", t.url), "clip", None)?;
+        wait_status(&t.core, &id, Status::Complete).await?;
+        assert!(!t.core.item(&id)?.parallel);
+        assert!(t.upstream.range_bytes.load(Ordering::SeqCst) > 0);
+        assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 1);
+        let link = t.core.session(&id, false)?;
+        assert_eq!(
+            t.client.get(link).send().await?.bytes().await?,
+            t.upstream.body
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn ignored_range_still_checks_the_full_response_size() -> Result<()> {
+    let t = setup().await?;
+    let id = t.core.add(&format!("{}/badwhole", t.url), "", None)?;
+    wait_status(&t.core, &id, Status::Failed).await?;
+    let item = t.core.item(&id)?;
+    assert_eq!(item.saved, 0);
+    assert!(
+        item.error
+            .contains(vrcue_core::i18n::text::video_size_changed())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn range_fallback_replays_a_partial_download_for_an_active_player() -> Result<()> {
+    for mode in ["lateignored", "lateuntagged", "latecut"] {
+        let t = setup().await?;
+        let id = t.core.add(&format!("{}/{mode}", t.url), "", None)?;
+        let link = t.core.session(&id, true)?;
+        let mut reading = t.client.get(&link).send().await?;
+        let mut bytes = reading.chunk().await?.unwrap().to_vec();
+        assert_eq!(t.core.item(&id)?.saved, BLOCK);
+        assert!(t.core.item(&id)?.parallel);
+        t.release.send(true)?;
+        while let Some(chunk) = reading.chunk().await? {
+            bytes.extend_from_slice(&chunk);
+        }
+        wait_status(&t.core, &id, Status::Complete).await?;
+        assert!(!t.core.item(&id)?.parallel);
+        assert_eq!(bytes, t.upstream.body);
+        assert_eq!(
+            t.upstream.whole.load(Ordering::SeqCst),
+            usize::from(mode != "lateignored")
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sparse_fallback_publishes_gaps_before_reaching_later_blocks() -> Result<()> {
+    for mode in ["sparseslow", "sparsecut", "sparsetailcut", "sparsechange"] {
+        let t = setup().await?;
+        let id = t.core.add(&format!("{}/{mode}", t.url), "clip", None)?;
+        let link = t.core.session(&id, true)?;
+        let offset = 2 * BLOCK as usize;
+        let seek = t
+            .client
+            .get(&link)
+            .header("Range", format!("bytes={offset}-{}", offset + 511))
+            .send()
+            .await?;
+        assert_eq!(
+            seek.bytes().await?,
+            t.upstream.body.slice(offset..offset + 512)
+        );
+        let mut reader = t.client.get(&link).send().await?;
+        let mut bytes = reader.chunk().await?.unwrap().to_vec();
+        assert_eq!(t.core.item(&id)?.saved, 2 * BLOCK);
+        let folder = t.core.folder("item", &id)?;
+        t.release.send(true)?;
+        if mode == "sparsechange" {
+            wait_status(&t.core, &id, Status::Complete).await?;
+            let mut changed = t.upstream.body.to_vec();
+            changed[offset + 11] ^= 1;
+            while let Some(chunk) = reader.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            assert_eq!(bytes, changed);
+            assert_eq!(t.client.get(&link).send().await?.bytes().await?, changed);
+            assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+            assert!(!t.core.item(&id)?.parallel);
+            // Finishing both responses releases the lease and allows relocation.
+            let completed = t.core.folder("item", &id)?;
+            assert_eq!(std::fs::read_dir(&completed)?.count(), 1);
+            if completed != folder {
+                assert_eq!(std::fs::read_dir(folder)?.count(), 0);
+            }
+        } else {
+            if mode == "sparseslow" {
+                // The origin is still withholding the next cached block.
+                // The partial gap should be readable without a staging file.
+                let gap = t
+                    .client
+                    .get(&link)
+                    .header("Range", format!("bytes={BLOCK}-{}", BLOCK + 511))
+                    .send()
+                    .await?;
+                assert_eq!(
+                    gap.bytes().await?,
+                    t.upstream.body.slice(BLOCK as usize..BLOCK as usize + 512)
+                );
+                let item = t.core.item(&id)?;
+                assert!(item.saved > BLOCK && item.saved < 2 * BLOCK);
+                assert!(!item.parallel);
+                assert_eq!(std::fs::read_dir(&folder)?.count(), 1);
+                t.release.send(false)?;
+            }
+            while let Some(chunk) = reader.chunk().await? {
+                bytes.extend_from_slice(&chunk);
+            }
+            wait_status(&t.core, &id, Status::Complete).await?;
+            assert_eq!(bytes, t.upstream.body);
+            assert_eq!(
+                t.upstream.whole.load(Ordering::SeqCst),
+                usize::from(mode.ends_with("cut"))
+            );
+            assert!(!t.core.item(&id)?.parallel);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn sparse_fallback_does_not_count_a_seek_block_as_a_prefix() -> Result<()> {
+    let t = setup().await?;
+    let id = t.core.add(&format!("{}/sparseonly", t.url), "", None)?;
+    let link = t.core.session(&id, true)?;
+    let offset = 2 * BLOCK as usize;
+    let seek = t
+        .client
+        .get(&link)
+        .header("Range", format!("bytes={offset}-{}", offset + 511))
+        .send()
+        .await?;
+    assert_eq!(
+        seek.bytes().await?,
+        t.upstream.body.slice(offset..offset + 512)
+    );
+    assert_eq!(t.core.item(&id)?.saved, BLOCK);
+    t.release.send(true)?;
+    assert_eq!(
+        t.client.get(link).send().await?.bytes().await?,
+        t.upstream.body
+    );
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resumed_first_and_short_final_blocks_survive_range_fallback() -> Result<()> {
+    let t = setup().await?;
+    let id = t.core.add(&format!("{}/sparselast", t.url), "clip", None)?;
+    let tail = t.upstream.body.len() as u64 % BLOCK;
+    timeout(Duration::from_secs(5), async {
+        while t.core.item(&id).unwrap().saved != BLOCK + tail {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    t.core.task(&id, "pause")?;
+    wait_status(&t.core, &id, Status::Paused).await?;
+    t.core.stop();
+    let resumed = Core::open(Layout::at(t.root.path())?)?;
+    resumed.listen(0).await?;
+    resumed.start_workers(false);
+    t.release.send(true)?;
+    resumed.task(&id, "resume")?;
+    wait_status(&resumed, &id, Status::Complete).await?;
+    assert_eq!(
+        t.upstream.range_bytes.load(Ordering::SeqCst) as u64,
+        BLOCK + tail
+    );
+    assert_eq!(
+        t.client
+            .get(resumed.session(&id, false)?)
+            .send()
+            .await?
+            .bytes()
+            .await?,
+        t.upstream.body
+    );
+    resumed.stop();
+    Ok(())
+}
+
+#[tokio::test]
+async fn changed_version_replaces_cache_without_mixing_active_response() -> Result<()> {
     let t = setup().await?;
     let id = t.core.add(&format!("{}/change", t.url), "", None)?;
-    wait_status(&t.core, &id, Status::Failed).await?;
-    assert!(
-        t.core
-            .item(&id)?
-            .error
-            .contains(vrcue_core::i18n::text::version_changed())
-    );
+    let link = t.core.session(&id, false)?;
+    let mut old = t.client.get(&link).send().await?;
+    let tag = old.headers()[header::ETAG].clone();
+    let mut bytes = old.chunk().await?.unwrap().to_vec();
+    assert_eq!(t.core.item(&id)?.saved, BLOCK);
+    t.release.send(true)?;
+    wait_status(&t.core, &id, Status::Complete).await?;
+    while let Ok(Some(chunk)) = old.chunk().await {
+        bytes.extend_from_slice(&chunk);
+    }
+    assert!(bytes.len() <= BLOCK as usize);
+    assert_eq!(bytes, t.upstream.body[..bytes.len()]);
+    // A client that retries its old offset conditionally must get the full
+    // replacement, even if the new version has exactly the same length.
+    let restart = t
+        .client
+        .get(&link)
+        .header(header::RANGE, format!("bytes={}-", bytes.len()))
+        .header(header::IF_RANGE, tag.clone())
+        .send()
+        .await?;
+    assert_eq!(restart.status(), 200);
+    let current = restart.headers()[header::ETAG].clone();
+    assert_ne!(tag, current);
+    assert_eq!(restart.bytes().await?, vec![42; t.upstream.body.len()]);
+    let seek = t
+        .client
+        .get(link)
+        .header(header::RANGE, "bytes=8-23")
+        .header(header::IF_RANGE, current)
+        .send()
+        .await?;
+    assert_eq!(seek.status(), 206);
+    assert_eq!(seek.bytes().await?, vec![42; 16]);
+    assert_eq!(t.core.item(&id)?.playback_revision, 1);
+    assert!(!t.core.item(&id)?.parallel);
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn resized_fallback_confirms_length_and_reuses_playback_url() -> Result<()> {
+    for mode in ["resized", "larger"] {
+        let t = setup().await?;
+        let id = t.core.add(&format!("{}/{mode}", t.url), "", None)?;
+        let link = t.core.session(&id, true)?;
+        let first = t
+            .client
+            .get(&link)
+            .header("Range", "bytes=0-511")
+            .send()
+            .await?;
+        assert_eq!(first.bytes().await?, t.upstream.body.slice(..512));
+        t.release.send(true)?;
+        wait_status(&t.core, &id, Status::Complete).await?;
+        let item = t.core.item(&id)?;
+        let expected = if mode == "larger" {
+            t.upstream.body.len() as u64 + 8192
+        } else {
+            2 * BLOCK + 100
+        };
+        assert_eq!(item.size, expected);
+        assert_eq!(item.saved, item.size);
+        assert_eq!(
+            t.client.get(link).send().await?.bytes().await?,
+            vec![37; item.size as usize]
+        );
+        assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 1);
+    }
     Ok(())
 }
 
@@ -512,6 +900,136 @@ fn use_mock_proxy(t: &Setup) -> Result<()> {
     t.core.configure(p)?;
     Ok(())
 }
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn player_joining_during_fallback_waits_for_the_verified_header() -> Result<()> {
+    let t = setup().await?;
+    use_mock_proxy(&t)?;
+    let entry = "http://example.test/changehold";
+    let id = vrcue_core::model::Source::parse(entry, "")?.id;
+    let (a, b) = tokio::try_join!(handoff(&t.core, entry), handoff(&t.core, entry))?;
+    let old = t
+        .client
+        .get(&a)
+        .header(header::RANGE, "bytes=0-511")
+        .send()
+        .await?;
+    assert_eq!(old.bytes().await?, t.upstream.body.slice(..512));
+    t.release.send(true)?;
+    timeout(Duration::from_secs(5), async {
+        while t.core.item(&id).unwrap().parallel {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    let joined = t.client.get(&b).header(header::RANGE, "bytes=0-511").send();
+    tokio::pin!(joined);
+    assert!(
+        timeout(Duration::from_millis(100), &mut joined)
+            .await
+            .is_err()
+    );
+    assert!(t.core.item(&id)?.active);
+    t.release.send(false)?;
+    let new = joined.await?;
+    assert_eq!(new.status(), 206);
+    assert_eq!(new.bytes().await?, vec![42; 512]);
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn waiting_vrchat_requests_recalculate_ranges_before_sending_headers() -> Result<()> {
+    let t = setup().await?;
+    use_mock_proxy(&t)?;
+    let entry = "http://example.test/resized";
+    let id = vrcue_core::model::Source::parse(entry, "")?.id;
+    let (a, b) = tokio::try_join!(handoff(&t.core, entry), handoff(&t.core, entry))?;
+    let first = t
+        .client
+        .get(&a)
+        .header(header::RANGE, "bytes=0-511")
+        .send()
+        .await?;
+    let old = first.headers()[header::ETAG].clone();
+    assert_eq!(first.bytes().await?, t.upstream.body.slice(..512));
+    let suffix = t.client.get(&a).header(header::RANGE, "bytes=-512").send();
+    let resume = t
+        .client
+        .get(&b)
+        .header(header::RANGE, format!("bytes={BLOCK}-"))
+        .header(header::IF_RANGE, old.clone())
+        .send();
+    tokio::pin!(suffix, resume);
+    tokio::select! {
+        _ = &mut suffix => bail!("suffix headers committed while waiting for bytes"),
+        _ = &mut resume => bail!("resume headers committed while waiting for bytes"),
+        _ = sleep(Duration::from_millis(100)) => (),
+    }
+    assert!(t.core.item(&id)?.active);
+    t.release.send(true)?;
+    let (suffix, resume) = tokio::try_join!(suffix, resume)?;
+    let size = 2 * BLOCK + 100;
+    assert_eq!(suffix.status(), 206);
+    assert_eq!(
+        suffix.headers()[header::CONTENT_RANGE],
+        format!("bytes {}-{}/{size}", size - 512, size - 1)
+    );
+    assert_ne!(suffix.headers()[header::ETAG], old);
+    assert_eq!(
+        suffix.headers()[header::ETAG],
+        resume.headers()[header::ETAG]
+    );
+    assert_eq!(suffix.bytes().await?, vec![37; 512]);
+    assert_eq!(resume.status(), 200);
+    assert_eq!(resume.bytes().await?, vec![37; size as usize]);
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 1);
+    assert_eq!(t.core.snapshot()?.vrchat, 3);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn two_vrchat_streams_survive_changed_seek_block_without_reconnecting() -> Result<()> {
+    let t = setup().await?;
+    use_mock_proxy(&t)?;
+    let entry = "http://example.test/sparsechange";
+    let id = vrcue_core::model::Source::parse(entry, "")?.id;
+    let (a, b) = tokio::try_join!(handoff(&t.core, entry), handoff(&t.core, entry))?;
+    let offset = 2 * BLOCK as usize;
+    let seek = t
+        .client
+        .get(&a)
+        .header(header::RANGE, format!("bytes={offset}-{}", offset + 511))
+        .send()
+        .await?;
+    assert_eq!(
+        seek.bytes().await?,
+        t.upstream.body.slice(offset..offset + 512)
+    );
+    let (mut full, mut partial) = tokio::try_join!(
+        t.client.get(&a).send(),
+        t.client.get(&b).header(header::RANGE, "bytes=8192-").send()
+    )?;
+    assert_eq!(full.status(), 200);
+    assert_eq!(partial.status(), 206);
+    let mut x = full.chunk().await?.unwrap().to_vec();
+    let mut y = partial.chunk().await?.unwrap().to_vec();
+    t.release.send(true)?;
+    let (a_tail, b_tail) = tokio::try_join!(full.bytes(), partial.bytes())?;
+    x.extend_from_slice(&a_tail);
+    y.extend_from_slice(&b_tail);
+    let mut expected = t.upstream.body.to_vec();
+    expected[offset + 11] ^= 1;
+    assert_eq!(x, expected);
+    assert_eq!(y, expected[8192..]);
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(t.core.item(&id)?.playback_revision, 1);
+    assert_eq!(t.core.snapshot()?.vrchat, 3);
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn authenticated_handoff_works_with_queue_off_and_origin_offline() -> Result<()> {
     let t = setup().await?;
