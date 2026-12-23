@@ -1,4 +1,4 @@
-VRCue 0.3.14  ·  Windows x64 视频缓存管理
+VRCue 0.3.15  ·  Windows x64 视频缓存管理
 
 开始使用
 

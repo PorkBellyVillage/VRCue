@@ -1,6 +1,6 @@
 {
   "productName": "VRCue",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "identifier": "app.vrcue.desktop",
   "build": { "frontendDist": "../dist", "beforeBuildCommand": "npm run build" },
   "app": {
