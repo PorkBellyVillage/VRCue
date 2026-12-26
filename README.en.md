@@ -40,10 +40,10 @@ Players that fetch media directly may bypass VRChat's resolver and miss the loca
 
 You'll need Windows 10 or 11 (x64) and the WebView2 Runtime.
 
-1. Close VRChat and any other caching tools. Extract the entire portable package to a writable folder. Keep the `Tools` folder next to `VRCue.exe`.
-2. Run `VRCue.exe`. On first launch, VRCue backs up VRChat's original `yt-dlp.exe` and replaces it with the VRCue bridge.
+1. Extract the entire portable package to a writable folder. Keep the `Tools` folder next to `VRCue.exe`.
+2. Run `VRCue.exe`. If VRChat or an older cache tool is running, leave VRCue in the tray. Once both close, VRCue verifies and backs up the original `yt-dlp.exe` and installs the bridge.
 3. Choose **Set up automatically**. This adds a local hosts entry and a Windows proxy exception and may require administrator approval. You can skip this step and configure it later in Diagnostics.
-4. Once VRCue shows that the cache is connected, start VRChat and play a video as usual.
+4. Once connected, play a video as usual. Future requests that allow local playback start the cache service automatically without opening a window.
 
 **Before first launch**, create an empty `Data/CodecAutoInstall.disabled` file in the application folder if you want to prevent VRCue from automatically installing missing free decoders and accepting the associated Store agreements.
 

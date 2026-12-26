@@ -3,7 +3,7 @@ VRCue 0.3.15  ·  Video cache for Windows x64
 Getting started
 
 1. Extract the entire folder to a writable local drive. Keep Tools next to VRCue.exe. Run VRCue.exe on Windows 10 or 11 with WebView2 installed.
-2. Close VRChat and other cache tools. On first launch VRCue verifies the official resolver, backs it up and connects automatically. If automatic maintenance is on, upgrading in the same folder also updates the bridge. Restoring the original turns off automatic connection. Choose Set up automatically in the welcome guide to configure the hosts mapping and Windows proxy exception. You can also skip this step and configure it later in Diagnostics.
+2. If VRChat is running, leave VRCue in the tray. Once the game and older cache tools close, VRCue verifies the official resolver, backs it up and connects automatically. Automatic maintenance, direct playback maintenance and decoder installation default to on. Choose Set up automatically in the welcome guide to configure the hosts mapping and Windows proxy exception. Skipping turns off direct playback maintenance until you enable it in Diagnostics.
 3. Downloads use the Windows proxy by default. You can also choose a manual HTTP or SOCKS5 proxy, or connect directly. Keep the local playback port separate from the download proxy.
 4. Play a video in a world. Check the playback log in Settings for actual data served to VRChat. By default, VRCue schedules all distinct videos identified in new public queue messages and respects your download limits. Ordinary playback markers identify the source only.
 5. You can add a direct media or YouTube link in Overview. Open its details to preview the file or copy a local playback URL. These URLs expire after 30 minutes of inactivity. Keep them private.
@@ -50,7 +50,7 @@ To update the original, close the game. Choose Connection diagnostics → Update
 
 New PyPyDance, WannaDance and DuDuFit videos are kept by default. YouTube videos default to seven days. Existing files retain their previous expiry. Preloading requires a queue entry in the room log before playback.
 
-Closing the window normally leaves VRCue in the tray. When the application is unavailable, new requests go to the verified original. Existing transfers can finish after you exit the tray. After the game closes, the idle worker releases its port following a short grace period for range requests. If the worker stops, a running desktop will try to restart it. An interrupted connection needs a player retry or a new playback request.
+After you connect, requests that allow local playback can start VRCueHost.exe without opening a window. Opening VRCue later attaches to the same worker. Quitting the tray pauses maintenance. Playback can still start the service until you restore the original. When the game and transfers finish, the detached worker releases its port after a short grace period. If the installation is missing, changed or unavailable, the bridge falls back to the verified original.
 
 To clear read-only protection and restore the writable original, close VRChat and other cache tools and choose Restore in the VRChat section of Settings. If the desktop cannot open, run these commands from the portable folder in PowerShell.
 

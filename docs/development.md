@@ -118,7 +118,7 @@ npm.cmd run desktop
 | `.\scripts\qa\installer.ps1` | 在没有 VRCue 安装记录或快捷方式的 Windows 测试账户下运行。检查目录保护、安装、文件占用、覆盖升级、静默卸载保留数据和重装，会临时注册卸载项和快捷方式，不启动 VRCue |
 | `npm.cmd run check:desktop` | 校验 ZIP 摘要，在 `target/qa/` 下解包、启动并操作独立测试实例。用户实例运行中会拒绝启动 |
 | `npm.cmd run check:bridge` | 启动临时配置与模拟源，核对验签、迁移、并发、界面和服务崩溃、接续与还原。先构建 release，退出用户实例、VRChat 和旧工具。需要本机官方原版 .bkp 或指定 VRCUE_SIGNED_FIXTURE，所有写入限定在测试配置内 |
-| `node scripts/qa/bridge.mjs --low-integrity` | 在当前用户的 LocalLow 下创建一个独立临时配置，验证低完整性解析器的实际连接、离线回退、崩溃恢复及还原。测试完成后清理该临时配置。游戏目录和现有文件的访问权限保持原样 |
+| `node scripts/qa/bridge.mjs --low-integrity` | 在当前用户的 LocalLow 下创建一个独立临时配置，验证并发点播静默启动、实际取流、桌面接管、服务文件变更时回退、崩溃恢复及还原。测试完成后清理该临时配置。游戏目录和现有文件的访问权限保持原样 |
 | `npm.cmd run check:resolver-ui` | 在临时 Windows 配置中使用无障碍接口操作测试实例的接入与还原按钮。模拟已验签更新，确认自动接入并验证手动还原后保持原版。原版来源同 check:bridge |
 | `npm.cmd run check:desktop -- --tray --manifests` | 加测托盘冷启动、关窗后单击或连点托盘重开、页面切换，以及 FFmpeg 生成的 HLS、DASH 预览、跳转、音画和封面 |
 | `node scripts/qa/bridge.mjs --public-playback` | 可选的联网播放检查，最多读取 48 MiB 的公开 Blender 样片，用 FFmpeg 解码并经短链接重播，核对源任务数量 |
@@ -133,7 +133,9 @@ npm.cmd run desktop
 
 [安装程序](../scripts/release/VRCue.iss)使用 Inno Setup。构建脚本将编译器和中文翻译缓存到 `target/installer-tools/`，校验哈希后在临时目录中编译。默认安装在当前用户的 `%LOCALAPPDATA%\Programs\VRCue`，首次安装可选择其他可写目录。升级沿用原目录并保留数据。卸载前请先在应用中还原 VRChat 接入。交互卸载可选择保留数据或确认删除安装目录下的 `Data`、`Cache`、`Logs`、`Runtime`。静默卸载保留数据。两种方式都保留导出文件和目录外的缓存。
 
-验证跨版本自动接入时，用 `VRCUE_SIGNED_FIXTURE` 指定原版签名文件，在 `out/` 放入原始的 `VRCue-0.3.6-windows-x64.zip`，运行 `node scripts/qa/auto-connect.mjs`。脚本会核对旧包摘要，在一次性配置中检查升级、还原、拒绝错误版本和首次接入。
+验证跨版本自动接入时，用 `VRCUE_SIGNED_FIXTURE` 指定原版签名文件，在 `out/` 放入原始的 `VRCue-0.3.15-windows-x64.zip`，运行 `node scripts/qa/auto-connect.mjs`。脚本会核对旧包摘要，在一次性配置中检查升级、还原、拒绝错误版本和首次接入。用临时的同名进程模拟游戏运行及退出，检查文件未发生变化时的自动接入。
+
+若日常使用的 VRCue 正在运行，可在独立终端用 `TAURI_CONFIG={"identifier":"app.vrcue.qa.playback"}` 和与 release 接入程序 SHA-256 一致的小写 `VRCUE_BRIDGE_PIN` 构建测试桌面。将测试用的 `VRCue.exe` 放在 `target/qa-build/`，给 `bridge.mjs` 或 `auto-connect.mjs` 追加 `--isolated`。脚本会检查独立应用标识，接入程序和服务仍取自 `target/release/`。
 
 工作区有两套锁文件。首次构建需要访问依赖仓库和上游工具发行页。已有缓存时，`node scripts/release/prepare-tools.mjs --offline` 验证工具且不发起下载。生成的 `out/VRCue/` 可以直接运行。`scripts/release/package.mjs` 只接收明确列出的程序文件，安装过的目录不会被整目录打包。
 
