@@ -334,9 +334,6 @@ async fn serve_media(core: Arc<Core>, method: Method, uri: Uri, headers: HeaderM
         if method == Method::HEAD {
             return res.body(Body::empty()).unwrap();
         }
-        if !part {
-            lease.schedule(start);
-        }
         match tokio::time::timeout_at(
             deadline,
             lease.open(

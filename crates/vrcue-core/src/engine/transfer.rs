@@ -29,7 +29,7 @@ impl Core {
             &m.title,
         )?;
         self.logs
-            .info("download", event::connecting(&id[..8], &m.host));
+            .info("download", event::connecting(m.log_label(), &m.host));
         let prepared = self.offers.take(id);
         let (resolved, mut probe) = if let Some(offer) = prepared {
             ensure!(
@@ -98,7 +98,7 @@ impl Core {
                 .restore_parts(previous, m.saved, &p, self.listen_port())
                 .await;
         }
-        let (mut file, blocks) = {
+        let (mut file, blocks, label) = {
             let mut s = self.store.lock();
             if resolved.private {
                 ensure!(
@@ -190,25 +190,26 @@ impl Core {
                 handle.seek(SeekFrom::Start(verified))?;
             }
             current.status = Status::Downloading;
+            let label = current.log_label();
             s.insert(current)?;
-            (File::from_std(handle), blocks)
+            (File::from_std(handle), blocks, label)
         };
         self.signal();
         if let Some(plan) = probe.plan.take() {
             self.segmented(id, &mut file, plan, &p).await?;
         } else if probe.ranged {
             self.logs
-                .info("download", event::ranges(&id[..8], p.threads, blocks.len()));
+                .info("download", event::ranges(label, p.threads, blocks.len()));
             self.ranged(id, &mut file, &mut probe, blocks).await?;
         } else {
-            self.logs.info("download", event::single(&id[..8]));
+            self.logs.info("download", event::single(label));
             self.download_stream(id, &mut file, 0, Stream::Single(&mut probe))
                 .await?;
         }
         file.sync_all().await?;
         let actual = file.metadata().await?.len();
         drop(file);
-        {
+        let label = {
             let mut s = self.store.lock();
             let latest = s.get(id)?;
             ensure!(latest.status == Status::Downloading, text::job_paused());
@@ -231,9 +232,10 @@ impl Core {
             if let Err(e) = s.relocate(id, &self.paths) {
                 self.logs.warn("storage", event::move_later(e))
             }
-        }
+            s.get(id)?.log_label()
+        };
         self.logs
-            .info("cache", event::complete(&id[..8], &src.host, actual));
+            .info("cache", event::complete(label, &src.host, actual));
         self.signal();
         Ok(())
     }

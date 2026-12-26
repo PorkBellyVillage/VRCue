@@ -5,7 +5,7 @@ use chrono::{DateTime, Local};
 use parking_lot::Mutex;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -27,6 +27,17 @@ pub fn redact(text: &str) -> String {
         .collect();
     let line = SECRET.replace_all(&line, text::hidden_secret());
     URL.replace_all(&line, text::hidden_link()).into_owned()
+}
+
+// Retain the short key for correlation and for legacy event templates.
+// Sanitize the title separately so redacting a secret cannot swallow the key.
+pub(crate) fn video_label(id: &str, title: &str, host: &str, private: bool) -> String {
+    let key = &id[..8];
+    let title = title.trim();
+    if private || title.is_empty() || title == format!("{host} · {key}") {
+        return key.to_owned();
+    }
+    format!("{} · {key}", redact(title))
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -169,6 +180,28 @@ pub struct Logs {
 }
 
 impl Logs {
+    // Upgrade the in-memory view only. Never rewrite old journal files, and
+    // never attribute an ambiguous short ID to one of several possible videos.
+    pub(crate) fn restore_titles<'a>(&self, media: impl Iterator<Item = &'a crate::model::Media>) {
+        let mut names = HashMap::new();
+        for m in media {
+            let key = &m.id[..8];
+            names
+                .entry(key)
+                .and_modify(|name| *name = None)
+                .or_insert_with(|| (!m.private).then(|| m.log_label()));
+        }
+        let mut book = self.book.lock();
+        for row in &mut book.rows {
+            if let Some(key) = row.event.as_mut().and_then(Event::legacy_video_id)
+                && let Some(Some(label)) = names.get(key.as_str())
+            {
+                key.clone_from(label);
+            }
+        }
+        book.language = "";
+    }
+
     pub fn open(folder: &Path, days: u32) -> Result<Self> {
         let mut book = Journal::default();
         for path in Self::prune(folder, days)?.into_iter().rev() {
@@ -275,7 +308,11 @@ impl Logs {
         if result.is_err() {
             b.failures += 1
         }
-        if is_alert(level) || (entry.maintenance_resolved() && !b.last_alert.is_empty()) {
+        if is_alert(level)
+            || (!b.last_alert.is_empty()
+                && (entry.maintenance_resolved()
+                    || entry.event.as_ref().is_some_and(|e| e.key() == "complete")))
+        {
             b.last_alert.clone_from(&entry.id);
         }
         b.rows.push_front(entry);
@@ -311,12 +348,23 @@ impl Logs {
         let mut total = 0;
         let mut rows = Vec::new();
         let mut recovered = false;
+        let mut completed = HashSet::new();
         for r in &b.rows {
             // Newest first. Only the live alert view hides resolved issues.
             if f.level == "ALERT" {
                 recovered |= r.maintenance_resolved();
                 if recovered && r.maintenance_warning() {
                     continue;
+                }
+                if let Some(video) = r.event.as_ref().and_then(Event::range_video) {
+                    if r.area == "cache" && r.level == "INFO" {
+                        completed.insert(video);
+                    } else if r.area == "download"
+                        && r.level == "WARN"
+                        && completed.contains(&video)
+                    {
+                        continue;
+                    }
                 }
             }
             let matches_level = match f.level.as_str() {
@@ -466,6 +514,99 @@ mod export_tests {
 #[cfg(test)]
 mod language_tests {
     use super::*;
+    #[test]
+    fn old_titles_require_a_unique_public_match_and_survive_language_changes() -> Result<()> {
+        use crate::model::{Media, Source};
+        let dir = tempfile::tempdir()?;
+        let logs = Logs::open(dir.path(), 7)?;
+        let src = Source::parse("http://api.pypy.dance/video?id=12", "Room song")?;
+        let key = &src.id[..8];
+        let mut item = Media::new(&src, 1, String::new(), String::new(), true);
+        logs.info("download", i18n::event::preload(&src.host, key));
+        logs.info("playback", i18n::event::proxy_full(key, 0));
+        logs.info("download", key);
+        let query = Filter {
+            q: "Room song".into(),
+            ..Default::default()
+        };
+        let mut other = item.clone();
+        other.id.push('0');
+        logs.restore_titles([&item, &other].into_iter());
+        assert_eq!(logs.page(&query).total, 0);
+        item.private = true;
+        logs.restore_titles([&item].into_iter());
+        assert_eq!(logs.page(&query).total, 0);
+        item.private = false;
+        logs.restore_titles([&item].into_iter());
+        assert_eq!(logs.selection(&query, false)?.count, 2);
+        let mut playback = logs.book.lock().rows[1].clone();
+        for lang in ["zh-CN", "en"] {
+            playback.localize(lang);
+            assert!(playback.message.contains(&format!("Room song · {key}")));
+        }
+        assert_eq!(Logs::open(dir.path(), 7)?.page(&query).total, 0);
+        Ok(())
+    }
+
+    #[test]
+    fn completion_clears_only_earlier_retries_for_the_same_video() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let log = Logs::open(dir.path(), 7)?;
+        let alert = Filter {
+            level: "ALERT".into(),
+            ..Default::default()
+        };
+        let retry = |id: &str| i18n::event::range_incomplete("Song", "a.test", id, 3, 7, 1);
+        log.warn("download", retry("aaaabbbb"));
+        log.warn("download", retry("ccccdddd"));
+        log.error("download", "aaaabbbb · failure");
+        let stamp = log.alert_stamp();
+        log.info(
+            "cache",
+            i18n::event::complete("Song · aaaabbbb", "a.test", 123),
+        );
+        assert_ne!(stamp, log.alert_stamp());
+        let page = log.page(&alert);
+        assert_eq!(page.total, 2);
+        assert!(page.rows[1].message.contains("ccccdddd"));
+        log.warn("download", retry("aaaabbbb"));
+        log.info("cache", i18n::event::complete("ccccdddd", "a.test", 123));
+        let reopened = Logs::open(dir.path(), 7)?;
+        let page = reopened.page(&alert);
+        assert_eq!(page.total, 2);
+        assert!(page.rows[0].message.contains("aaaabbbb"));
+        assert_eq!(page.rows[1].level, "ERROR");
+        assert_eq!(
+            reopened
+                .page(&Filter {
+                    level: "WARN".into(),
+                    ..Default::default()
+                })
+                .total,
+            3
+        );
+        Ok(())
+    }
+    #[test]
+    fn private_and_sensitive_titles_do_not_enter_the_journal() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let log = Logs::open(dir.path(), 7)?;
+        for (title, private) in [
+            ("Login only", true),
+            ("Demo https://host.test/signed?q=hide", false),
+            ("Clip\ntoken=hide", false),
+            ("host.test · 12345678", false),
+        ] {
+            let label = video_label("123456789", title, "host.test", private);
+            log.info("download", i18n::event::connecting(label, "host.test"));
+        }
+        let raw = fs::read_to_string(fs::read_dir(dir.path())?.next().unwrap()?.path())?;
+        assert!(!raw.contains("Login only") && !raw.contains("hide"));
+        for row in Logs::open(dir.path(), 7)?.page(&Filter::default()).rows {
+            assert_eq!(row.message.matches("12345678").count(), 1);
+        }
+        Ok(())
+    }
     #[test]
     fn reconnect_clears_the_maintenance_alert_but_preserves_history() -> Result<()> {
         let dir = tempfile::tempdir()?;

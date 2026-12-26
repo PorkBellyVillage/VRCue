@@ -113,9 +113,10 @@ impl Core {
                     file.seek(SeekFrom::Start(progress.start)).await?;
                     tokio::time::sleep(Duration::from_millis(350 * attempt)).await;
                     attempt += 1;
+                    let label = self.store.lock().get(id)?.log_label();
                     let message = match part {
-                        Some(n) => event::part_retry(&id[..8], n + 1, attempt, MAX_ATTEMPTS),
-                        None => event::single_retry(&id[..8], attempt, MAX_ATTEMPTS),
+                        Some(n) => event::part_retry(label, n + 1, attempt, MAX_ATTEMPTS),
+                        None => event::single_retry(label, attempt, MAX_ATTEMPTS),
                     };
                     self.logs.info("download", message);
                 }
@@ -170,7 +171,8 @@ impl Core {
         self.signal();
         file.set_len(position).await?;
         file.seek(SeekFrom::Start(position)).await?;
-        self.logs.info("download", event::range_replaced(&id[..8]));
+        let label = self.store.lock().get(id)?.log_label();
+        self.logs.info("download", event::range_replaced(label));
         Ok(())
     }
 

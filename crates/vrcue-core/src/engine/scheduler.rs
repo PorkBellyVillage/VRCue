@@ -25,11 +25,11 @@ impl Core {
                                 let error = redact(&format!("{e:#}"));
                                 let login_required =
                                     e.is::<crate::sources::youtube::LoginRequired>();
+                                let label = store.media[&id].log_label();
                                 if login_required {
-                                    core.logs.error("download", event::youtube_auth(&id[..8]));
+                                    core.logs.error("download", event::youtube_auth(label));
                                 } else {
-                                    core.logs
-                                        .error("download", format!("{} · {error}", &id[..8]));
+                                    core.logs.error("download", format!("{label} · {error}"));
                                 }
                                 store.update(&id, |m| {
                                     m.status = Status::Failed;
@@ -63,12 +63,21 @@ impl Core {
             return None;
         }
         let mut s = self.store.lock();
+        let starting = s.starting_id();
         let best = s
             .media
             .values()
             .filter(|m| m.status == Status::Queued && !s.flights.contains_key(&m.id))
             .filter(|m| !m.auto || s.active(&m.id) || (!s.pause_preload && s.prefs.preload))
-            .min_by_key(|m| (!s.active(&m.id), m.auto, m.created, m.queue_order))?;
+            .min_by_key(|m| {
+                (
+                    !s.active(&m.id),
+                    m.auto,
+                    starting != Some(m.id.as_str()),
+                    m.created,
+                    m.queue_order,
+                )
+            })?;
         let id = best.id.clone();
         if s.flights.len() >= s.prefs.jobs as usize {
             // A player waiting for data may borrow a slot from an unattended background job.

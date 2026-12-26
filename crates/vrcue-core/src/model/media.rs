@@ -83,6 +83,10 @@ pub struct Media {
 }
 
 impl Media {
+    pub(crate) fn log_label(&self) -> String {
+        crate::logs::video_label(&self.id, &self.title, &self.host, self.private)
+    }
+
     pub fn new(input: &Source, policy: i32, base: String, origin: String, auto: bool) -> Self {
         Self {
             id: input.id.clone(),

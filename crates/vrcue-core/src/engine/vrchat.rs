@@ -229,6 +229,16 @@ impl Core {
                     _ => false,
                 };
             }
+            // A room queue can arrive while the resolver is still probing the
+            // current track. Prefer that track without admitting a new job.
+            if !source.youtube
+                && !s
+                    .media
+                    .get(id)
+                    .is_some_and(|m| m.status == Status::Complete)
+            {
+                s.starting = Some((id.clone(), Instant::now() + Duration::from_secs(10)));
+            }
             (s.prefs.clone(), reuse)
         };
         if reuse {
@@ -386,8 +396,12 @@ impl Core {
             }
         }
         let link = self.make_link(id, "vrchat", &probe.ext, CLAIM_TIME)?;
+        let label = s.media.get(id).map_or_else(
+            || crate::logs::video_label(id, &source.title, &source.host, media.private),
+            |m| m.log_label(),
+        );
         self.logs
-            .info("resolver", event::bridge_ready(&source.host, &id[..8]));
+            .info("resolver", event::bridge_ready(&source.host, label));
         self.offers.entries.lock().insert(
             id.clone(),
             Offer {

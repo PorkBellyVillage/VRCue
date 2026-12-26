@@ -43,7 +43,8 @@ impl Core {
             if m.status == Status::Complete {
                 let path = self.paths.file(&m.base, &m.relative, &id)?;
                 if path.metadata().is_ok_and(|f| f.len() == m.size) {
-                    self.logs.info("cache", event::cache_hit(&host, &id[..8]));
+                    self.logs
+                        .info("cache", event::cache_hit(&host, m.log_label()));
                     return Ok(id);
                 }
                 ensure!(!s.active(&id), text::video_in_use());
@@ -86,8 +87,9 @@ impl Core {
             media.vrchat = player;
             s.insert(media)?;
         }
+        let label = s.get(&id)?.log_label();
         drop(s);
-        self.logs.info("download", event::download(&host, &id[..8]));
+        self.logs.info("download", event::download(&host, label));
         self.wake.notify_one();
         self.signal();
         Ok(id)
@@ -95,6 +97,7 @@ impl Core {
     pub fn task(&self, id: &str, act: &str) -> Result<()> {
         let mut s = self.store.lock();
         let state = s.get(id)?.status;
+        let label = s.get(id)?.log_label();
         let msg = match act {
             "pause" => {
                 ensure!(!s.active(id), text::stop_playback());
@@ -109,7 +112,7 @@ impl Core {
                 if let Some(c) = s.flights.get(id) {
                     c.cancel()
                 }
-                event::pause(&id[..8])
+                event::pause(label)
             }
             "resume" => {
                 ensure!(
@@ -121,11 +124,11 @@ impl Core {
                     m.auto = false;
                     m.error.clear()
                 })?;
-                event::retry(&id[..8])
+                event::retry(label)
             }
             "delete" => {
                 self.remove_media(&mut s, id)?;
-                event::delete(&id[..8])
+                event::delete(label)
             }
             _ => bail!(text::job_action()),
         };
@@ -147,7 +150,8 @@ impl Core {
             s.update(id, |m| m.policy = old)?;
             return Err(e);
         }
-        self.logs.info("storage", event::retention(&id[..8]));
+        self.logs
+            .info("storage", event::retention(s.get(id)?.log_label()));
         Ok(())
     }
     pub fn pause_background(&self, pause: bool) {

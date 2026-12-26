@@ -1,7 +1,7 @@
 //! Read new playback markers only. Never copy player names, chat or signed URLs to application logs.
 use crate::i18n::event;
 use crate::{Core, model::Source, sources::queue};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs::{File, read_dir};
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -57,7 +57,8 @@ struct Tail {
     offset: u64,
     started: bool,
     skipping: bool,
-    snapshots: HashMap<String, HashSet<String>>,
+    // Track whether an ID-only dance entry has acquired its room title.
+    snapshots: HashMap<String, HashMap<String, bool>>,
 }
 #[derive(Default)]
 struct Batch {
@@ -95,7 +96,7 @@ impl Tail {
         let start = self.offset;
         let mut result = Batch::default();
         let mut buf = Vec::new();
-        let mut seen = HashSet::new();
+        let mut seen = HashMap::<String, usize>::new();
         for _ in 0..2000 {
             if self.offset - start >= MAX_BATCH {
                 break;
@@ -126,12 +127,20 @@ impl Tail {
                     self.snapshots.clear();
                 }
                 let previous = self.snapshots.entry(tag).or_default();
-                let mut current = HashSet::new();
+                let mut current = HashMap::new();
                 for src in entries {
-                    if current.insert(src.id.clone())
-                        && !previous.contains(&src.id)
-                        && seen.insert(src.id.clone())
-                    {
+                    let named = src.named_dance();
+                    let known = current
+                        .entry(src.id.clone())
+                        .or_insert_with(|| previous.get(&src.id).copied().unwrap_or_default());
+                    let improved = named && !*known;
+                    *known |= named;
+                    if let Some(&index) = seen.get(&src.id) {
+                        if improved && !result.queue[index].named_dance() {
+                            result.queue[index].title = src.title;
+                        }
+                    } else if improved || !previous.contains_key(&src.id) {
+                        seen.insert(src.id.clone(), result.queue.len());
                         result.queue.push(src);
                     }
                 }
@@ -234,6 +243,7 @@ impl Core {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
     use std::io::Write;
     #[test]
     fn no_history_or_non_media() {
@@ -263,6 +273,29 @@ mod tests {
         );
         assert!(tail.batch(dir.path(), true).unwrap().is_empty());
     }
+    #[test]
+    fn dance_titles_can_arrive_after_the_ids() -> anyhow::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let mut tail = Tail::default();
+        tail.batch(dir.path(), true)?;
+        let mut f = File::create(dir.path().join("output_log_001.txt"))?;
+        let ids = r#"[PyPyDanceQueue] [{"songNum":1},{"songNum":2}]"#;
+        let first = r#"[PyPyDanceQueue] [{"songNum":1,"videoName":"One"},{"songNum":2}]"#;
+        let both =
+            r#"[PyPyDanceQueue] [{"songNum":1,"videoName":"One"},{"songNum":2,"videoName":"Two"}]"#;
+        writeln!(f, "{ids}\n{first}")?;
+        let batch = tail.batch(dir.path(), true)?;
+        assert_eq!(batch.queue.len(), 2);
+        assert_eq!(batch.queue[0].title, "One");
+        writeln!(f, "{both}")?;
+        let batch = tail.batch(dir.path(), true)?;
+        assert_eq!(batch.queue.len(), 1);
+        assert_eq!(batch.queue[0].title, "Two");
+        writeln!(f, "{ids}\n{both}")?;
+        assert!(tail.batch(dir.path(), true)?.is_empty());
+        Ok(())
+    }
+
     #[test]
     fn handles_split_lines_rotation_and_repeated_queues() {
         let dir = tempfile::tempdir().unwrap();

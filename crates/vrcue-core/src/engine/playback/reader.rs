@@ -14,6 +14,7 @@ use tokio::{
     fs::File,
     io::{AsyncReadExt, AsyncSeekExt},
 };
+use uuid::Uuid;
 
 pub(super) enum ReadTarget {
     Document {
@@ -29,6 +30,7 @@ pub(super) enum ReadTarget {
     },
 }
 pub(super) struct Lease {
+    reader: Uuid,
     core: Arc<Core>,
     version: Arc<PlaybackVersion>,
     id: String,
@@ -77,6 +79,7 @@ impl Lease {
         };
         core.wake.notify_one();
         Ok(Self {
+            reader: Uuid::new_v4(),
             core,
             version,
             id,
@@ -84,19 +87,19 @@ impl Lease {
             access,
         })
     }
-    pub(super) fn schedule(&self, byte: u64) {
+    fn schedule(&self, byte: u64, stop: u64) {
         let mut s = self.core.store.lock();
-        if !s
-            .media
-            .get(&self.id)
-            .is_some_and(|m| m.playlist.is_some() || m.has_block(byte / BLOCK))
-        {
-            let queue = s.priority.entry(self.id.clone()).or_default();
-            if queue.front() != Some(&(byte / BLOCK)) {
-                queue.push_front(byte / BLOCK);
-                queue.truncate(32);
-            }
+        if !s.media.get(&self.id).is_some_and(|m| {
+            m.status == Status::Downloading && !m.validator.is_empty() && m.playlist.is_none()
+        }) {
+            return;
         }
+        s.reads
+            .entry(self.id.clone())
+            .or_default()
+            .insert(self.reader, byte / BLOCK..stop.div_ceil(BLOCK));
+        drop(s);
+        self.core.read_changed.send_replace(());
     }
     pub(super) fn etag(&self) -> String {
         self.version.etag()
@@ -189,7 +192,6 @@ impl Lease {
                     return Ok(Some(((pos / BLOCK + 1) * BLOCK).min(m.size) - pos));
                 }
             }
-            self.schedule(pos);
             tokio::select! {_=changed.changed()=>{},_=self.core.shutdown.cancelled()=>bail!(text::server_closed())}
         }
     }
@@ -205,14 +207,16 @@ impl Lease {
         {
             self.core.logs.warn("stats", e.to_string())
         }
-        let id = &self.id[..8];
+        let Ok(label) = self.core.store.lock().get(&self.id).map(|m| m.log_label()) else {
+            return;
+        };
         let message = match (self.kind.as_str(), hit) {
-            ("preview", true) => event::preview_full(id, start),
-            ("preview", false) => event::preview_stream(id, start),
-            ("vrchat", true) => event::proxy_full(id, start),
-            ("vrchat", false) => event::proxy_stream(id, start),
-            (_, true) => event::local_full(id, start),
-            (_, false) => event::local_stream(id, start),
+            ("preview", true) => event::preview_full(label, start),
+            ("preview", false) => event::preview_stream(label, start),
+            ("vrchat", true) => event::proxy_full(label, start),
+            ("vrchat", false) => event::proxy_stream(label, start),
+            (_, true) => event::local_full(label, start),
+            (_, false) => event::local_stream(label, start),
         };
         self.core.logs.info("playback", message);
     }
@@ -251,6 +255,11 @@ impl Lease {
 
 impl Reader {
     async fn read(&mut self, lease: &Lease) -> Result<Option<usize>> {
+        if (self.cursor == self.start || self.cursor.is_multiple_of(BLOCK))
+            && let Some(stop) = self.stop
+        {
+            lease.schedule(self.cursor, stop);
+        }
         let Some(cap) = lease.available(self.cursor).await? else {
             return Ok(None);
         };
@@ -322,6 +331,13 @@ impl Reader {
 impl Drop for Lease {
     fn drop(&mut self) {
         let mut s = self.core.store.lock();
+        if let Some(readers) = s.reads.get_mut(&self.id) {
+            readers.remove(&self.reader);
+            if readers.is_empty() {
+                s.reads.remove(&self.id);
+            }
+            self.core.read_changed.send_replace(());
+        }
         if let Some(n) = s.leases.get_mut(&self.id) {
             *n = n.saturating_sub(1);
             if *n == 0 {

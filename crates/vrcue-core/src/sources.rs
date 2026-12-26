@@ -47,6 +47,13 @@ pub struct Source {
     pub kind: String,
 }
 impl Source {
+    pub(crate) fn named_dance(&self) -> bool {
+        !self.youtube
+            && !self.kind.is_empty()
+            && self.title != self.kind
+            && !self.title.trim().is_empty()
+    }
+
     pub fn parse(raw: &str, title: &str) -> Result<Self> {
         ensure!(raw.len() <= 8192, text::url_too_long());
         let mut url = Url::parse(raw.trim()).context(text::url_complete())?;

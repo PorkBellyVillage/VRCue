@@ -7,6 +7,9 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::ops::Range;
+use std::time::Instant;
+use uuid::Uuid;
 
 pub struct Store {
     pub db: Connection,
@@ -19,6 +22,9 @@ pub struct Store {
     pub revision: u64,
     pub flights: HashMap<String, tokio_util::sync::CancellationToken>,
     pub priority: HashMap<String, std::collections::VecDeque<u64>>,
+    // One live range per reader. A seek replaces the old demand when its body drops.
+    pub reads: HashMap<String, HashMap<Uuid, Range<u64>>>,
+    pub starting: Option<(String, Instant)>,
     pub pause_preload: bool,
     pub last_queue_order: u64,
 }
@@ -167,6 +173,8 @@ impl Store {
             revision: 0,
             flights: HashMap::new(),
             priority: HashMap::new(),
+            reads: HashMap::new(),
+            starting: None,
             pause_preload: false,
         })
     }
@@ -239,6 +247,39 @@ impl Store {
     pub fn active(&self, id: &str) -> bool {
         self.leases.get(id).is_some_and(|n| *n > 0)
     }
+    pub fn starting_id(&self) -> Option<&str> {
+        self.starting
+            .as_ref()
+            .and_then(|(id, until)| (Instant::now() < *until).then_some(id.as_str()))
+    }
+    pub fn range_limit(&self, id: &str) -> Result<usize> {
+        let max = self.prefs.threads as usize;
+        let m = self.get(id)?;
+        // On a cold VRChat handoff, spend the first request on the header
+        // (or initial seek) before competing with our own read-ahead.
+        if self.starting_id() == Some(id)
+            && m.saved == 0
+            && self.reads.get(id).is_none_or(|r| r.len() <= 1)
+        {
+            return Ok(1);
+        }
+        if !m.auto || self.active(id) {
+            return Ok(max);
+        }
+        // Let in-flight requests drain. Limit unattended preloads while a
+        // different video is starting or lacks three contiguous read blocks.
+        let starting = self.starting_id().is_some_and(|next| next != id);
+        let buffering = self.reads.iter().any(|(key, readers)| {
+            self.media.get(key).is_some_and(|m| {
+                m.status == Status::Downloading
+                    && !m.validator.is_empty()
+                    && readers
+                        .values()
+                        .any(|r| r.clone().take(3).any(|i| !m.has_block(i)))
+            })
+        });
+        Ok(if starting || buffering { 1 } else { max })
+    }
     pub fn reserved_except(&self, id: &str) -> u64 {
         self.media
             .values()
@@ -260,6 +301,9 @@ impl Store {
         }
         if checkpoint {
             save(&self.db, item)?
+        }
+        if self.starting_id() == Some(id) {
+            self.starting = None;
         }
         self.revision += 1;
         Ok(())

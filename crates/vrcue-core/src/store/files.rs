@@ -151,7 +151,7 @@ impl Store {
             }
             if let Err(e) = self.relocate(&id, paths) {
                 deferred += 1;
-                logs.warn("storage", event::move_error(&id[..8], e));
+                logs.warn("storage", event::move_error(self.get(&id)?.log_label(), e));
             }
         }
         let root = paths.cache(&self.prefs.cache_dir)?;

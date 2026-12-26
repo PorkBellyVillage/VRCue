@@ -99,6 +99,7 @@
   "event_queued_track": "检测到队列曲目 · {host}",
   "event_range_ignored": "{id} · 源站忽略了区段请求（HTTP 200），改用单连接顺序下载",
   "event_range_incomplete": "{title} · {host} · {id} · 第 {index}/{total} 段接收不完整，正在第 {attempt} 次重试",
+  "event_range_recovered": "{id} · 已补齐所有分段，共重试 {count} 次",
   "event_range_replaced": "{id} · 视频内容已变化，已丢弃旧分段，改用从头请求的单连接下载",
   "event_range_retry": "区段 {index} 不完整，尝试次数 {attempt}（旧日志未记录视频）",
   "event_range_unverified": "{id} · 区段响应（HTTP 206）缺少匹配的强 ETag，改用单连接从头下载",

@@ -33,6 +33,7 @@
   "event_queued_track": ["host"],
   "event_range_ignored": ["id"],
   "event_range_incomplete": ["title", "host", "id", "index", "total", "attempt"],
+  "event_range_recovered": ["id", "count"],
   "event_range_replaced": ["id"],
   "event_range_retry": ["index", "attempt"],
   "event_range_unverified": ["id"],

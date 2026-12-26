@@ -56,6 +56,30 @@ impl Event {
         &self.key
     }
 
+    // Both old bare IDs and new title-bearing labels end in the short key.
+    // Match structured arguments, never the translated message or title.
+    pub(crate) fn range_video(&self) -> Option<(&str, &str)> {
+        match (self.key(), self.args.as_slice()) {
+            ("range_incomplete", [_, host, id, ..]) => Some((host, id)),
+            ("complete", [label, host, _]) => Some((host, label.rsplit(" · ").next()?)),
+            _ => None,
+        }
+    }
+
+    // Only these older structured events stored a bare media ID. Do not
+    // search arbitrary messages, titles, byte offsets or error strings.
+    pub(crate) fn legacy_video_id(&mut self) -> Option<&mut String> {
+        let slot = match self.key() {
+            "bridge_ready" | "cache_hit" | "download" | "preload" => 1,
+            "complete" | "connecting" | "delete" | "local_full" | "local_stream" | "move_error"
+            | "part_retry" | "pause" | "preview_full" | "preview_stream" | "proxy_full"
+            | "proxy_stream" | "range_ignored" | "range_replaced" | "range_unverified"
+            | "ranges" | "retention" | "retry" | "single" | "single_retry" | "youtube_auth" => 0,
+            _ => return None,
+        };
+        self.args.get_mut(slot).filter(|id| id.len() == 8)
+    }
+
     fn new(key: &str, args: Vec<String>) -> Self {
         Self {
             key: key.into(),

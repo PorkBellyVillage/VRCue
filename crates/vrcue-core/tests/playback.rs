@@ -143,7 +143,10 @@ async fn video(
     let (a, b) = (a.parse::<usize>().unwrap(), b.parse::<usize>().unwrap());
     if a == 0 && b > 0 {
         let prior = s.first.fetch_add(1, Ordering::SeqCst);
-        if mode == "short" && prior == 0 {
+        if (mode == "short" && prior == 0)
+            || (mode == "twice" && prior < 2)
+            || mode == "alwaysshort"
+        {
             return response
                 .status(206)
                 .header("Content-Range", format!("bytes {a}-{b}/{}", s.body.len()))
@@ -153,6 +156,7 @@ async fn video(
     }
     let sparse = mode.starts_with("sparse");
     let available = (a == 0 && mode != "sparseonly")
+        || (mode == "seek" && a >= 2 * BLOCK as usize)
         || if mode == "sparselast" {
             b + 1 == s.body.len()
         } else {
@@ -298,6 +302,100 @@ async fn wait_status(core: &Core, id: &str, status: Status) -> Result<()> {
         }
     })
     .await?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn mid_video_join_preempts_stalled_download_and_refills_the_gap() -> Result<()> {
+    let t = setup().await?;
+    use_mock_proxy(&t)?;
+    let mut prefs = t.core.preferences();
+    prefs.threads = 1;
+    t.core.configure(prefs)?;
+    let entry = "http://example.test/seek";
+    let link = handoff(&t.core, entry).await?;
+    let id = vrcue_core::model::Source::parse(entry, "")?.id;
+    let header = t
+        .client
+        .get(&link)
+        .header(header::RANGE, "bytes=0-4095")
+        .send()
+        .await?;
+    assert_eq!(header.bytes().await?, t.upstream.body.slice(..4096));
+    // The only slot is now blocked on block 1. Do not release the gate
+    // until both blocks at the new playhead have reached the player.
+    timeout(Duration::from_secs(3), async {
+        while t.upstream.calls.load(Ordering::SeqCst) < 2 {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?;
+    let start = 2 * BLOCK as usize + 4096;
+    let end = 3 * BLOCK as usize + 8192;
+    let seek = t
+        .client
+        .get(&link)
+        .header(header::RANGE, format!("bytes={start}-{}", end - 1))
+        .send()
+        .await?;
+    assert_eq!(seek.status(), 206);
+    assert_eq!(seek.bytes().await?, t.upstream.body.slice(start..end));
+    assert_eq!(t.core.item(&id)?.status, Status::Downloading);
+    t.release.send(true)?;
+    wait_status(&t.core, &id, Status::Complete).await?;
+    assert_eq!(
+        t.client.get(&link).send().await?.bytes().await?,
+        t.upstream.body
+    );
+    assert_eq!(t.upstream.first.load(Ordering::SeqCst), 1);
+    assert_eq!(t.upstream.whole.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_short_ranges_warn_once_and_keep_terminal_errors_visible() -> Result<()> {
+    use vrcue_core::logs::Filter;
+    let t = setup().await?;
+    t.release.send(true)?;
+    let id = t.core.add(&format!("{}/twice", t.url), "Room song", None)?;
+    wait_status(&t.core, &id, Status::Complete).await?;
+    let rows = |level: &str| {
+        t.core.logs.page(&Filter {
+            level: level.into(),
+            ..Default::default()
+        })
+    };
+    assert_eq!(rows("WARN").total, 1);
+    assert_eq!(rows("ALERT").total, 0);
+    assert_eq!(t.upstream.first.load(Ordering::SeqCst), 3);
+    let link = t.core.session(&id, false)?;
+    assert_eq!(
+        t.client.get(link).send().await?.bytes().await?,
+        t.upstream.body
+    );
+    let filter = Filter {
+        q: "Room song".into(),
+        ..Default::default()
+    };
+    let text = t.core.logs.selection(&filter, false)?.text;
+    assert!(text.contains(&id[..8]));
+    assert!(text.contains("Retries 2") || text.contains("重试 2 次"));
+    for row in rows("")
+        .rows
+        .iter()
+        .filter(|r| r.message.contains(&id[..8]))
+    {
+        assert!(row.message.contains("Room song"), "{}", row.message);
+    }
+    assert!(t.core.logs.page(&filter).total >= 7);
+    let failed = t
+        .core
+        .add(&format!("{}/alwaysshort", t.url), "Bad clip", None)?;
+    wait_status(&t.core, &failed, Status::Failed).await?;
+    let alerts = rows("ALERT");
+    assert_eq!(alerts.total, 2);
+    assert!(alerts.rows.iter().all(|r| r.message.contains("Bad clip")));
+    assert_eq!(alerts.rows[0].level, "ERROR");
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

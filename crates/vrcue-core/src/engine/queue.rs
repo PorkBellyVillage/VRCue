@@ -24,9 +24,20 @@ impl Core {
 
     fn queue_batch(&self, entries: &[Source]) -> Result<()> {
         let pending = {
-            let s = self.store.lock();
+            let mut s = self.store.lock();
             if !s.prefs.preload {
                 return Ok(());
+            }
+            // The bridge can create the item before the room publishes its
+            // queue. Only replace the generated dance label, never a user title.
+            for src in entries {
+                if src.named_dance()
+                    && s.media
+                        .get(&src.id)
+                        .is_some_and(|m| !m.private && m.title == src.kind && (m.vrchat || m.auto))
+                {
+                    s.update(&src.id, |m| m.title.clone_from(&src.title))?;
+                }
             }
             entries
                 .iter()
@@ -85,8 +96,8 @@ impl Core {
         drop(s);
         self.observed.store(true, Ordering::Release);
         for src in sources {
-            self.logs
-                .info("download", event::preload(&src.host, &src.id[..8]));
+            let label = crate::logs::video_label(&src.id, &src.title, &src.host, false);
+            self.logs.info("download", event::preload(&src.host, label));
             let mut recent = self.recent.lock();
             if recent.len() >= 256 {
                 recent.clear();
@@ -103,6 +114,86 @@ impl Core {
 mod tests {
     use super::*;
     use crate::{model::Status, paths::Layout};
+    #[tokio::test]
+    async fn late_titles_do_not_resume_or_rename_existing_songs() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let c = Core::open(Layout::at(dir.path())?)?;
+        let url = "http://api.pypy.dance/video?id=99";
+        let id = c.enqueue(Source::parse(url, "")?, super::super::Intake::Player, None)?;
+        c.task(&id, "pause")?;
+        for title in ["Room song", "Different song"] {
+            c.enqueue_public(vec![Source::parse(url, title)?]).await?;
+        }
+        assert_eq!(c.item(&id)?.status, Status::Paused);
+        c.task(&id, "resume")?;
+        let filter = crate::logs::Filter {
+            q: "Room song".into(),
+            ..Default::default()
+        };
+        assert!(c.logs.selection(&filter, false)?.text.contains(&id[..8]));
+        drop(c);
+        let c = Core::open(Layout::at(dir.path())?)?;
+        assert_eq!(c.item(&id)?.title, "Room song");
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cold_room_handoff_limits_preloads_until_contiguous_data_is_ready() -> Result<()> {
+        use crate::model::BLOCK;
+        use vrcue_bridge::protocol::{Reply, Request};
+        let dir = tempfile::tempdir()?;
+        let c = Core::open(Layout::at(dir.path())?)?;
+        c.listen(0).await?;
+        let url = "http://api.pypy.dance/video?id=33";
+        let current = Source::parse(url, "Room song")?;
+        let next = Source::parse("http://api.pypy.dance/video?id=44", "Next song")?;
+        c.enqueue_public(vec![next.clone(), current.clone()])
+            .await?;
+        let filter = crate::logs::Filter {
+            q: "Room song".into(),
+            ..Default::default()
+        };
+        assert!(
+            c.logs
+                .selection(&filter, false)?
+                .text
+                .contains(&current.id[..8])
+        );
+        let reply = c
+            .prepare_vrchat(Request {
+                input: url.into(),
+                resolved: None,
+                access: Default::default(),
+                login_required: false,
+            })
+            .await;
+        assert!(matches!(reply, Reply::Local(_)));
+        let mut s = c.store.lock();
+        let id = current.id;
+        assert_eq!(s.range_limit(&id)?, 1);
+        assert_eq!(s.range_limit(&next.id)?, 1);
+        s.update(&id, |m| {
+            m.status = Status::Downloading;
+            m.validator = "tag".into();
+            m.size = BLOCK * 20;
+        })?;
+        s.leases.insert(id.clone(), 1);
+        s.reads
+            .entry(id.clone())
+            .or_default()
+            .insert(uuid::Uuid::new_v4(), 9..20);
+        s.commit_block(&id, 0, BLOCK, false)?;
+        assert_eq!(s.range_limit(&id)?, s.prefs.threads as usize);
+        for i in [9, 11, 10] {
+            assert_eq!(s.range_limit(&next.id)?, 1);
+            s.commit_block(&id, i, BLOCK, false)?;
+        }
+        assert_eq!(s.range_limit(&next.id)?, s.prefs.threads as usize);
+        drop(s);
+        c.stop();
+        Ok(())
+    }
+
     #[tokio::test]
     async fn whole_queue_is_durable_and_duplicate_entries_do_not_resume_paused_tasks() -> Result<()>
     {

@@ -48,6 +48,7 @@ pub struct Core {
     pub(crate) recent: Mutex<HashMap<String, String>>,
     pub(crate) shutdown: CancellationToken,
     changed: watch::Sender<u64>,
+    read_changed: watch::Sender<()>,
     wake: Notify,
     throttle: Mutex<Instant>,
     // Bound payload memory even when all eight jobs request sixteen connections.
@@ -59,6 +60,7 @@ impl Core {
     pub fn open(paths: Layout) -> Result<Arc<Self>> {
         let mut store = Store::open(&paths)?;
         let logs = Logs::open(&paths.logs, store.prefs.log_days)?;
+        logs.restore_titles(store.media.values());
         youtube::clear_stale(&paths)?;
         store.tidy(&paths, &logs)?;
         std::fs::create_dir_all(paths.data.join("Covers"))?;
@@ -85,6 +87,7 @@ impl Core {
             recent: Default::default(),
             shutdown: CancellationToken::new(),
             changed,
+            read_changed: watch::channel(()).0,
             wake: Notify::new(),
             throttle: Mutex::new(Instant::now()),
             block_slots: Semaphore::new(32),
