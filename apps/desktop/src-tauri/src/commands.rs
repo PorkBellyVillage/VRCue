@@ -64,7 +64,26 @@ pub(crate) fn bridge_stamp() -> String {
 }
 
 #[tauri::command]
-pub fn finish_welcome(engine: Engine<'_>) -> Reply<()> {
+pub async fn finish_welcome(engine: Engine<'_>, direct: Option<bool>) -> Reply<()> {
+    if let Some(direct) = direct {
+        let root = engine.paths.root.clone();
+        tokio::task::spawn_blocking(move || {
+            // A first-run signature check may briefly hold the integration lock.
+            let game = Game::current()?;
+            for _ in 0..30 {
+                match vrcue_bridge::integration::welcome(&game, &root, direct) {
+                    Err(e) if e.to_string() == "busy" => {
+                        std::thread::sleep(std::time::Duration::from_millis(100));
+                    }
+                    result => return result,
+                }
+            }
+            anyhow::bail!("busy")
+        })
+        .await
+        .map_err(|_| "unavailable".to_owned())?
+        .map_err(|e| e.to_string())?;
+    }
     vrcue_core::paths::remove_if_present(&engine.paths.data.join("Welcome.pending"))
         .map_err(failure)
 }

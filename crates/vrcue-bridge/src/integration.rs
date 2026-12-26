@@ -95,19 +95,24 @@ fn lock(root: &Path) -> Result<File> {
 impl Consent {
     fn load(game: &Game, root: &Path) -> Result<Self> {
         let file = location(root);
-        let new = || Self {
+        let empty = || Self {
             root: root.into(),
             target: game.target.clone(),
             ..Default::default()
         };
         if !file.try_exists()? {
-            return Ok(new());
+            return Ok(Self {
+                auto: true,
+                network: true,
+                ..empty()
+            });
         }
         verify_path(&root.join("Data"), true)?;
         verify_path(&file, false)?;
         let plan: Self = serde_json::from_slice(&fs::read(file)?)?;
         if plan.root != root || plan.target != game.target {
-            return Ok(new());
+            // A moved installation must be confirmed explicitly.
+            return Ok(empty());
         }
         Ok(plan)
     }
@@ -214,6 +219,27 @@ pub fn report(game: &Game, root: &Path) -> Result<Report> {
         saw_game: c.update.is_some_and(|u| u.saw_game),
     })
 }
+/// Save the first-run choice independently of the game file. In particular,
+/// closing the WebView while VRChat is running must not lose the pending install.
+pub fn welcome(game: &Game, root: &Path, direct: bool) -> Result<()> {
+    let _guard = lock(root)?;
+    let mut c = Consent::load(game, root)?;
+    if !root.join("Data/Welcome.pending").try_exists()? || !c.auto || c.update.is_some() {
+        return Ok(());
+    }
+    if direct {
+        ensure!(
+            !game
+                .binding()
+                .is_ok_and(|b| !crate::pipe::same_path(&b.root, root)),
+            "changed"
+        );
+        c.local_settings(true, true)?;
+    }
+    c.network = direct;
+    c.save()
+}
+
 /// Only explicit user actions enter this function. Automatic maintenance never
 /// prompts, changes hosts, accepts a different installation, or migrates a stub.
 pub fn configure(
@@ -271,6 +297,7 @@ fn configure_plan(
                 install::digest(&game.target)? == previous && previous == hash,
                 "changed"
             );
+            game.register_host(root, &hash)?;
             game.audit(root)
         } else {
             game.change_checked(root, true, Some((&previous, &hash)))?
@@ -400,11 +427,16 @@ fn automatic_change(
     if pin != Some(packaged) || (!fresh && (!c.auto || c.image.is_empty())) {
         return Ok("approval");
     }
+    if Game::blocker().is_some() {
+        if fresh && !location(&c.root).try_exists()? {
+            // Keep the image empty until the verified original can be inspected.
+            // This is distinct from an explicit restore, which disables auto.
+            c.save()?;
+        }
+        return Ok("waiting");
+    }
     if !game.target.try_exists()? {
         return Ok("missing");
-    }
-    if Game::blocker().is_some() {
-        return Ok("waiting");
     }
     let previous = install::digest(&game.target)?;
     let audit = game.audit(&c.root);
@@ -418,7 +450,7 @@ fn automatic_change(
         .is_ok_and(|b| crate::pipe::same_path(&b.root, &c.root));
     let owned = !fresh && bound && audit.state == "repair" && previous == c.image;
     // A previous publication may have completed just before the app quit.
-    let published = !fresh && bound && previous == packaged && audit.state == "active";
+    let published = bound && previous == packaged && audit.state == "active";
     if !(original || owned || published) {
         return Ok("review");
     }
@@ -432,13 +464,14 @@ fn automatic_change(
     }
     if fresh {
         // Record the default before publication so a failed rename can retry.
-        // Leave hosts and proxy preferences untouched on first run.
-        c.auto = true;
+        // Retain the user's direct-playback choice, including a welcome skip.
         c.image = packaged.to_owned();
         c.save()?;
     }
     if !published || !audit.read_only {
         game.change_checked(&c.root, true, Some((&previous, packaged)))?;
+    } else {
+        game.register_host(&c.root, packaged)?;
     }
     if !fresh {
         c.image = packaged.to_owned();
@@ -455,33 +488,25 @@ pub fn reconcile(
     inspect: bool,
     pin: Option<&str>,
 ) -> Result<&'static str> {
-    let path = location(root);
-    if !path.try_exists()? && (!inspect || !game.target.try_exists()?) {
-        return Ok("missing");
-    }
     let _guard = lock(root)?;
-    let fresh = !path.try_exists()?;
     let mut c = Consent::load(game, root)?;
-    if !fresh && !c.auto && !c.network && c.update.is_none() {
+    if !c.auto && !c.network && c.update.is_none() {
         return Ok("off");
     }
+    let fresh = c.auto && c.image.is_empty() && c.update.is_none();
     let packaged = install::digest(&install::product_bridge(root)).context("package")?;
     if fresh || packaged != c.image {
         return automatic_change(game, &mut c, fresh, &packaged, pin);
     }
-    let mut event = if c.network && hosts::status() == "local" && c.proxy(true)? {
-        "direct"
-    } else {
-        "idle"
-    };
     if c.update.is_some() {
         return maintain_update(game, &mut c, inspect);
     }
+    // A failed proxy check must never prevent repairing a signed resolver.
     if c.auto && inspect {
         if Game::blocker().is_some() {
             return Ok(
                 if install::digest(&game.target).ok().as_ref() == Some(&c.image) {
-                    event
+                    "idle"
                 } else {
                     "waiting"
                 },
@@ -494,17 +519,45 @@ pub fn reconcile(
                 || (state.state == "active" && !state.read_only))
         {
             game.change_checked(root, true, Some((&previous, &c.image)))?;
-            event = "reconnected";
+            return Ok("reconnected");
         } else if state.state != "active" || !state.verified {
             return Ok("review");
         }
     }
-    Ok(event)
+    if c.network
+        && !root.join("Data/Welcome.pending").try_exists()?
+        && hosts::status() == "local"
+        && c.proxy(true)?
+    {
+        return Ok("direct");
+    }
+    Ok("idle")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn defaults_survive_waiting_but_never_override_a_saved_choice() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let root = temp.path();
+        let game = Game::for_profile(root);
+        let c = Consent::load(&game, root)?;
+        assert!(c.auto && c.network && c.image.is_empty());
+        fs::create_dir(root.join("Data"))?;
+        fs::write(root.join("Data/Welcome.pending"), "")?;
+        c.save()?;
+        welcome(&game, root, false)?;
+        let mut pending = Consent::load(&game, root)?;
+        assert!(pending.auto && !pending.network && pending.image.is_empty());
+        pending.auto = false;
+        pending.save()?;
+        assert_eq!(reconcile(&game, root, true, None)?, "off");
+        let restored = Consent::load(&game, root)?;
+        assert!(!restored.auto && !restored.network);
+        Ok(())
+    }
+
     #[test]
     fn old_consent_survives_upgrade_and_update_waits_through_restart() -> Result<()> {
         let c = Consent {

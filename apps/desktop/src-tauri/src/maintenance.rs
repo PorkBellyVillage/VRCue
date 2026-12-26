@@ -1,5 +1,5 @@
 //! Desktop/tray maintenance. Keep first-run, upgrades and explicit opt-outs
-//! on one path. No privilege prompts or new network permissions at startup.
+//! on one path. No privilege prompts at startup.
 use std::{
     sync::Mutex,
     time::{Duration, Instant},
@@ -28,10 +28,19 @@ pub async fn maintain(client: &Client) {
     let mut full = Instant::now();
     let mut last = "";
     let mut failures = 0u8;
+    let mut blocked = false;
     let mut poll = tokio::time::interval(Duration::from_secs(2));
     poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     loop {
         poll.tick().await;
+        // The game can close without changing the resolver's metadata. Do not
+        // wait for another file event or the periodic full scan in that case.
+        let busy = Game::blocker().is_some();
+        if blocked && !busy {
+            pending = true;
+            retry = Instant::now();
+        }
+        blocked = busy;
         let current = crate::commands::bridge_stamp();
         if current != stamp {
             stamp = current;

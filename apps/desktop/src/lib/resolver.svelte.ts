@@ -69,27 +69,31 @@ export async function changeResolver(enable: boolean | 'update', auto = false, n
     else toast(enable ? t('diagnosis.done') : t('bridge.restored'))
     return true
   } catch (error) {
-    const code = String(error)
-    const errors: Record<string, MessageKey> = {
-      busy: 'bridge.busy',
-      readOnly: 'diagnosis.readOnly',
-      replace: 'diagnosis.inUse',
-      changed: 'bridge.changed',
-      unsafePath: 'diagnosis.path',
-      missing: 'bridge.firstRun',
-      package: 'bridge.package',
-      unverified: 'bridge.unverified',
-      hosts: 'diagnosis.hostError',
-      hostsConflict: 'diagnosis.conflict',
-      declined: 'diagnosis.declined',
-      proxy: 'diagnosis.proxyError',
-      cleanup: 'diagnosis.cleanup',
-    }
-    toast(t(errors[code] ?? 'bridge.error'), true)
+    resolverError(error)
     resolver.working = false
     await inspectResolver()
     return false
   } finally {
     resolver.working = false
   }
+}
+
+export function resolverError(error: unknown) {
+  const code = String(error)
+  const errors: Record<string, MessageKey> = {
+    busy: 'bridge.busy',
+    readOnly: 'diagnosis.readOnly',
+    replace: 'diagnosis.inUse',
+    changed: 'bridge.changed',
+    unsafePath: 'diagnosis.path',
+    missing: 'bridge.firstRun',
+    package: 'bridge.package',
+    unverified: 'bridge.unverified',
+    hosts: 'diagnosis.hostError',
+    hostsConflict: 'diagnosis.conflict',
+    declined: 'diagnosis.declined',
+    proxy: 'diagnosis.proxyError',
+    cleanup: 'diagnosis.cleanup',
+  }
+  toast(t(errors[code] ?? 'bridge.error'), true)
 }

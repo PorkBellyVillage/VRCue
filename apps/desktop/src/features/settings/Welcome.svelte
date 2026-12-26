@@ -3,13 +3,11 @@
   import { t } from '../../i18n/index.svelte'
   import { api } from '../../lib/api'
   import { go, handle, refresh, ui } from '../../lib/state.svelte'
-  import { changeResolver } from '../../lib/resolver.svelte'
+  import { resolverError } from '../../lib/resolver.svelte'
   import type { Snapshot } from '../../lib/types'
   import Modal from '../../components/Modal.svelte'
   let { s }: { s: Snapshot } = $props()
   let busy = $state(false)
-  let waiting = $state(false)
-  let attempted = $state(false)
 
   async function finish(configure: boolean) {
     if (busy) return
@@ -18,26 +16,24 @@
       let review = false
       if (configure) {
         const r = await api.connectionReport()
-        if (r.blocker === 'game' || r.blocker === 'legacy' || s.maintenance === 'checking') {
-          waiting = true
-          return
-        }
-        // Never silently switch installations or override a conflicting address.
-        waiting = false
+        // The native watcher owns the deferred swap, even after this window closes.
         review =
-          !!r.blocker ||
-          !r.audit.verified ||
+          r.blocker === 'unavailable' ||
+          (!r.audit.verified && r.audit.state !== 'missing') ||
           r.otherInstall ||
           r.needsApproval ||
           r.updating ||
           r.hosts === 'conflict' ||
           r.hosts === 'unavailable'
-        if (!review && !r.network) {
-          attempted = true
-          review = !(await changeResolver(true, true, true))
-        }
       }
-      await api.finishWelcome()
+      try {
+        await api.finishWelcome(review ? null : configure)
+      } catch (error) {
+        if (!configure) throw error
+        resolverError(error)
+        await api.finishWelcome(null)
+        review = true
+      }
       if (review) {
         const problem = ui.notice?.error ? ui.notice : null
         go('diagnostics')
@@ -45,20 +41,11 @@
       }
       await refresh()
     } catch (e) {
-      waiting = false
       handle(e)
     } finally {
       busy = false
     }
   }
-
-  $effect(() => {
-    if (!waiting || busy || attempted) return
-    const timer = setInterval(() => {
-      if (!document.hidden) void finish(true)
-    }, 2500)
-    return () => clearInterval(timer)
-  })
 </script>
 
 <Modal title={t('welcome.title')} width={540} close={() => finish(false)}>
@@ -85,11 +72,10 @@
       </section>
     </div>
   </div>
-  {#if waiting}<p role="status">{t('diagnosis.waitAuto')}</p>{/if}
   <div class="modal-actions">
     <button class="soft" disabled={busy} onclick={() => finish(false)}>{t('welcome.skip')}</button>
-    <button class="primary" disabled={busy || waiting} onclick={() => finish(true)}
-      >{t(busy || waiting ? 'bridge.checking' : 'welcome.start')}</button
+    <button class="primary" disabled={busy} onclick={() => finish(true)}
+      >{t(busy ? 'bridge.checking' : 'welcome.start')}</button
     >
   </div>
 </Modal>
@@ -115,8 +101,5 @@
     color: var(--sub);
     font-size: 13px;
     line-height: 1.6;
-  }
-  p[role='status'] {
-    color: var(--attention);
   }
 </style>

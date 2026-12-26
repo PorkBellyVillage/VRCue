@@ -26,7 +26,7 @@
     saving = $state(false),
     error = $state(false)
   let auto = $state(true),
-    network = $state(false),
+    network = $state(true),
     via = $state<string | null | undefined>()
   const connect = $derived(ui.filter === 'connect')
   const busy = $derived(saving || checking)
@@ -48,8 +48,7 @@
     info &&
       (info.cleanup ||
         info.updating ||
-        info.auto ||
-        info.network ||
+        (info.audit.state === 'original' && (info.auto || info.network)) ||
         ['active', 'legacy', 'repair', 'disconnected'].includes(info.audit.state)),
   )
   const canConnect = $derived(
@@ -294,7 +293,10 @@
         {:else if info.blocker}
           <p class="warn">
             {t(
-              info.blocker === 'game' && current === 'original' && info.auto && !info.needsApproval
+              info.blocker === 'game' &&
+                (current === 'original' || current === 'missing') &&
+                info.auto &&
+                !info.needsApproval
                 ? 'diagnosis.pending'
                 : info.blocker === 'game'
                   ? 'bridge.gameRunning'
