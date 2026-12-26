@@ -34,6 +34,7 @@ fs.mkdirSync(path.dirname(target), { recursive: true })
 fs.mkdirSync(path.join(dir, 'Tools'))
 fs.mkdirSync(path.join(dir, 'Data'))
 fs.writeFileSync(path.join(dir, 'Data/CodecAutoInstall.disabled'), '', { flag: 'wx' })
+fs.writeFileSync(path.join(dir, 'Data/Welcome.pending'), '', { flag: 'wx' })
 for (const file of [exe, bridge, path.join(dir, 'Tools/VRCueHost.exe')]) {
   fs.copyFileSync(path.resolve('target/release', path.basename(file)), file)
 }
@@ -103,7 +104,11 @@ function step(commands) {
 }
 try {
   await delay(1750)
-  step(["Invoke-TestButton 'Settings'", "$null=Get-TestControl 'VRChat resolver not found'"])
+  step([
+    "Invoke-TestButton 'Skip direct playback'",
+    "Invoke-TestButton 'Settings'",
+    "$null=Get-TestControl 'VRChat resolver not found'",
+  ])
   const upgrade = process.argv.includes('--upgrade')
   if (upgrade) {
     // Pretend the user previously restored the original. This manual

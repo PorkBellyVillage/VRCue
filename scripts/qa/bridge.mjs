@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
-import { createQaWorkspace } from './workspace.mjs'
+import { createQaWorkspace, desktopFixture, desktops } from './workspace.mjs'
 
 const invoke = promisify(execFile)
 const playSample = process.argv.includes('--public-playback')
@@ -52,15 +52,7 @@ const host = path.join(portable, 'VRCueHost.exe')
 const desktop = path.join(app, 'VRCue.exe')
 const env = { ...process.env, USERPROFILE: profile, VRCUE_FIXTURE_HOST: host }
 assert.equal(process.platform, 'win32')
-assert(
-  !execFileSync('tasklist.exe', ['/fi', 'imagename eq VRCue.exe', '/fo', 'csv', '/nh'], {
-    encoding: 'utf8',
-    windowsHide: true,
-  })
-    .toLowerCase()
-    .includes('vrcue.exe'),
-  'Close the product before running this single-instance fixture',
-)
+const desktopSource = desktopFixture()
 assert(
   !fs.existsSync(tools) &&
     path.isAbsolute(profile) &&
@@ -72,7 +64,8 @@ console.log('Fixture', root)
 fs.mkdirSync(tools, { recursive: true })
 assert.equal(fs.realpathSync(tools), tools)
 fs.mkdirSync(portable, { recursive: true })
-for (const dest of [bridge, host, desktop]) fs.copyFileSync(path.join(source, path.basename(dest)), dest)
+for (const dest of [bridge, host]) fs.copyFileSync(path.join(source, path.basename(dest)), dest)
+fs.copyFileSync(desktopSource, desktop)
 const old = [path.join(live, 'yt-dlp.exe'), path.join(live, 'VRCue', 'legacy-' + legacy + '.bin')].find(
   (f) => fs.existsSync(f) && hash(f) === legacy,
 )
@@ -98,7 +91,7 @@ assert.throws(() => fs.closeSync(fs.openSync(installed, 'r+')), { code: /^(EPERM
 assert.equal(hash(installed), hash(bridge))
 if (low) {
   const labels = execFileSync('icacls.exe', [installed], { encoding: 'utf8', windowsHide: true })
-  assert(labels.includes('(NW)'), 'Missing inherited mandatory label in the test directory')
+  assert(labels.includes('(NW)'), 'Missing mandatory label on the protected bridge')
 }
 if (old) assert.equal(hash(path.join(tools, 'VRCue', 'legacy-' + legacy + '.bin')), legacy)
 const version = await run(installed, ['--version'])
@@ -176,6 +169,8 @@ const throughMock = async (exe, flags = []) => {
 }
 const data = path.join(app, 'Data')
 fs.mkdirSync(data)
+// Never allow this isolated tray to maintain the real user's proxy list.
+fs.writeFileSync(path.join(data, 'Welcome.pending'), '', { flag: 'wx' })
 fs.writeFileSync(path.join(data, 'CodecAutoInstall.disabled'), '', { flag: 'wx' })
 const db = new DatabaseSync(path.join(data, 'VRCue.sqlite3'))
 db.exec(fs.readFileSync('crates/vrcue-core/migrations/001_initial.sql', 'utf8'))
@@ -269,16 +264,33 @@ try {
   assert.equal(baseline, direct)
   assert.equal(await run(installed, getArgs(direct)), baseline)
   await assert.rejects(run(bridge, ['check']))
+  let background
   if (!field) {
     assert.equal(await throughMock(original), fallbackInput)
-    assert.equal(await throughMock(installed), fallbackInput)
+    assert.equal(await throughMock(installed, ['--exp-allow', 'unseen.example.test']), fallbackInput)
+    assert.equal(fixtureHost(), '', 'diagnostics and nonlocal requests must not launch the host')
+    const desktopIds = () => [...desktops().matchAll(/"vrcue.exe","(\d+)"/g)].map((m) => m[1]).sort()
+    const before = desktopIds()
+    const started = Date.now()
+    const cold = await Promise.all(
+      Array.from({ length: 6 }, () => local('http://unseen.example.test/original-cold.mp4')),
+    )
+    assert.equal(new Set(cold).size, 6)
+    console.log('First concurrent playback URLs returned in', Date.now() - started, 'ms')
+    assert(Date.now() - started < 12000, 'resolver output stayed open after the request finished')
+    assert.equal((await fetch(cold[0], { method: 'HEAD' })).status, 200)
+    assert((await read(cold[0], 'bytes=0-8191')).equals(buffer.subarray(0, 8192)))
+    background = fixtureHost()
+    assert.match(background, /^\d+$/)
+    assert.deepEqual(desktopIds(), before, 'playback opened the desktop')
+    console.log('PASS concurrent cold playback started a single worker without the desktop')
   }
-  console.log('PASS offline --get-url output matches the signed resolver')
   await start()
   assert.match(await run(bridge, ['check']), /OK$/)
-  console.log(low ? 'PASS local handshake under a LocalLow inherited label' : 'PASS local handshake')
+  console.log(low ? 'PASS local handshake from LocalLow' : 'PASS local handshake')
   const worker = fixtureHost()
   assert.match(worker, /^\d+$/)
+  if (background) assert.equal(worker, background, 'desktop should attach to the playback worker')
   if (playSample) {
     // Opt in to a single public Blender Foundation sample with a hard size cap.
     const entry = 'https://www.youtube.com/watch?v=aqz-KE-bpKQ'
@@ -419,10 +431,10 @@ try {
     console.log('PASS desktop crash during transfer, seek and exact byte count', delivered)
     const combined = await run(installed, ['--version'])
     assert.equal(version, combined)
-    await assert.rejects(run(bridge, ['check']))
-    assert.equal(await throughMock(installed), fallbackInput)
+    assert.match(await run(bridge, ['check']), /OK$/)
+    assert((await read(await local(raw))).equals(buffer))
     assert.equal(fixtureHost(), worker)
-    console.log('PASS new URL requests revert to the signed resolver while existing sessions drain')
+    console.log('PASS new requests reuse the detached worker while existing sessions drain')
     await start()
     assert.equal(fixtureHost(), worker)
     assert((await read(await local(raw))).equals(buffer))
@@ -533,9 +545,22 @@ try {
     await until(() => !fixtureHost(), 11000)
     console.log('PASS detached host exits after transfer without waiting for issued links to expire')
     assert.equal(await run(installed, ['--version']), version)
+    const activation = path.join(profile, 'AppData/Local/VRCue/Playback.json')
+    const consent = fs.readFileSync(activation)
+    fs.writeFileSync(activation, '{}')
     assert.equal(await throughMock(installed), fallbackInput)
+    fs.writeFileSync(activation, consent)
+    fs.renameSync(host, host + '.offline')
+    try {
+      fs.copyFileSync(bridge, host)
+      assert.equal(await throughMock(installed), fallbackInput)
+      assert.equal(fixtureHost(), '')
+      fs.unlinkSync(host)
+    } finally {
+      fs.renameSync(host + '.offline', host)
+    }
     assert.equal((await liveStatus()).readOnly, true)
-    console.log('PASS signed --get-url fallback with both desktop and worker stopped')
+    console.log('PASS signed fallback when activation is missing or the worker changed')
     const saved = path.join(tools, 'VRCue', 'bridge-' + hash(installed) + '.json')
     const binding = fs.readFileSync(saved)
     fs.writeFileSync(saved, '{}')
@@ -549,6 +574,7 @@ try {
     }
     console.log('PASS fallback with only the original signed .bkp available')
     assert.equal((await control('restore')).state, 'original')
+    assert(!fs.existsSync(activation))
     assert.equal((await liveStatus()).readOnly, false)
     fs.closeSync(fs.openSync(installed, 'r+'))
     assert.equal(hash(installed), initial)

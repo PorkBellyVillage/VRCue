@@ -174,6 +174,7 @@ try {
       summary.revision++
     }
     let cancel
+    let network = true
     window.__TAURI_INTERNALS__ = {
       invoke: async (op, args) => {
         window.calls.push([op, args])
@@ -206,7 +207,10 @@ try {
             return
           case 'finish_welcome':
             summary.welcome = false
+            if (args.direct !== null) network = args.direct
             return
+          case 'codec_status':
+            return { automatic: true, running: false, cancelling: false, items: [] }
           case 'bridge_change':
           case 'bridge_status':
             return audit
@@ -215,7 +219,8 @@ try {
               audit,
               hosts: location.search === '?conflict' ? 'conflict' : 'missing',
               auto: true,
-              network: false,
+              network,
+              blocker: location.search === '?game' ? 'game' : null,
               direct: true,
             }
           case 'route_info':
@@ -303,13 +308,16 @@ try {
   const click = (name) => page.getByRole('button', { name, exact: true }).click()
   await click('自动配置并开始')
   await page.locator('dialog').waitFor({ state: 'detached' })
-  assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op === 'bridge_change')), [
-    ['bridge_change', { enable: true, auto: true, network: true }],
+  assert.deepEqual(await page.evaluate(() => window.calls.filter(([op]) => op === 'finish_welcome')), [
+    ['finish_welcome', { direct: true }],
   ])
   await page.locator('.badge').click()
-  await page.locator('main dl').waitFor()
+  await page.locator('main .columns dl').waitFor()
   assert.equal(await page.locator('dialog').count(), 0)
   assert.equal(await page.locator('nav [aria-pressed=true]').innerText(), '接入诊断')
+  await page.locator('main [role=switch]').nth(2).waitFor()
+  assert.equal(await page.locator('main [role=switch][aria-checked=true]').count(), 3)
+  console.log('PASS all three diagnostics defaults are enabled')
   await click('视频源')
   await page.locator('.policy + .domains').waitFor()
   await page.locator('.disclosure').click()
@@ -346,16 +354,28 @@ try {
       'header overflow: ' + width,
     )
   }
+  await page.goto('https://vrcue.test/?game')
+  await click('自动配置并开始')
+  await page.locator('dialog').waitFor({ state: 'detached' })
+  assert.equal(await page.evaluate(() => window.calls.some(([op]) => op === 'bridge_change')), false)
+  assert.equal(
+    await page.evaluate(() => window.calls.find(([op]) => op === 'finish_welcome')[1].direct),
+    true,
+  )
   await page.goto('https://vrcue.test/?conflict')
   await click('自动配置并开始')
-  await page.locator('main dl').waitFor()
+  await page.locator('main .columns dl').waitFor()
   assert.equal(await page.evaluate(() => window.calls.some(([op]) => op === 'bridge_change')), false)
   await page.goto('https://vrcue.test/?en')
   await click('Skip direct playback')
   await page.locator('dialog').waitFor({ state: 'detached' })
   assert.equal(await page.evaluate(() => window.calls.some(([op]) => op === 'bridge_change')), false)
   await click('Diagnostics')
-  await page.locator('main dl').waitFor()
+  await page.locator('main .columns dl').waitFor()
+  assert.equal(
+    await page.getByRole('switch', { name: 'Maintain direct playback' }).getAttribute('aria-checked'),
+    'false',
+  )
   for (const width of [1250, 1192, 1062, 910, 880]) {
     await page.setViewportSize({ width, height: 750 })
     const header = await page.evaluate(() => document.querySelector('.head').scrollWidth)
