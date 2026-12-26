@@ -1,24 +1,111 @@
 //! Windows file provenance checks. Never invoke a candidate to identify it.
 use anyhow::{Result, ensure};
-use std::{io, os::windows::ffi::OsStrExt, path::Path, ptr};
+use std::{
+    fs::File,
+    io,
+    os::windows::{ffi::OsStrExt, io::FromRawHandle},
+    path::Path,
+    ptr,
+};
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, INVALID_HANDLE_VALUE},
+    Foundation::{CloseHandle, GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree},
     Security::{
+        Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         Cryptography::{CERT_NAME_SIMPLE_DISPLAY_TYPE, CertGetNameStringW},
+        SECURITY_ATTRIBUTES,
         WinTrust::*,
     },
     Storage::FileSystem::{
-        FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, GetFileVersionInfoSizeW,
-        GetFileVersionInfoW, MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW,
-        SetFileAttributesW, VerQueryValueW,
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY,
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, MOVEFILE_REPLACE_EXISTING,
+        MOVEFILE_WRITE_THROUGH, MoveFileExW, SetFileAttributesW, VerQueryValueW,
     },
     System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     },
+    System::Threading::{CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW},
 };
 fn wide(p: &Path) -> Vec<u16> {
     p.as_os_str().encode_wide().chain([0]).collect()
+}
+
+/// The resolver's output is a pipe read to EOF by the player. Redirecting
+/// stdio alone can still leave inherited copies of those handles open in the
+/// worker. Do not inherit *any* handles from the short-lived resolver.
+pub(super) fn start_player_host(host: &Path, root: &Path) -> io::Result<()> {
+    let mut args: Vec<u16> = format!("VRCueHost.exe --player {}", std::process::id())
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let startup = STARTUPINFOW {
+        cb: size_of::<STARTUPINFOW>() as u32,
+        ..Default::default()
+    };
+    let mut child = PROCESS_INFORMATION::default();
+    // SAFETY: lpApplicationName is the pinned absolute path. The command line
+    // is mutable, terminated and contains no player input. No handles escape.
+    unsafe {
+        if CreateProcessW(
+            wide(host).as_ptr(),
+            args.as_mut_ptr(),
+            ptr::null(),
+            ptr::null(),
+            0,
+            CREATE_NO_WINDOW,
+            ptr::null(),
+            wide(root).as_ptr(),
+            &startup,
+            &mut child,
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        CloseHandle(child.hThread);
+        CloseHandle(child.hProcess);
+    }
+    Ok(())
+}
+
+/// Only our new bridge image needs the normal user label. An executable
+/// inheriting LocalLow's label cannot start a worker that writes the cache.
+/// Leave the directory, official resolver, backups and existing ACLs alone.
+pub(super) fn create_bridge(path: &Path) -> io::Result<File> {
+    let label: Vec<u16> = "S:(ML;;NW;;;ME)".encode_utf16().chain([0]).collect();
+    let mut descriptor = ptr::null_mut();
+    // SAFETY: both strings are terminated. CreateFile copies the security
+    // descriptor synchronously and we transfer the new handle exactly once.
+    unsafe {
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            label.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            ptr::null_mut(),
+        ) == 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+            lpSecurityDescriptor: descriptor,
+            bInheritHandle: 0,
+        };
+        let handle = CreateFileW(
+            wide(path).as_ptr(),
+            GENERIC_WRITE,
+            0,
+            &attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL,
+            ptr::null_mut(),
+        );
+        let error = io::Error::last_os_error();
+        LocalFree(descriptor.cast());
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(error);
+        }
+        Ok(File::from_raw_handle(handle))
+    }
 }
 
 pub(super) fn unlock_installed(path: &Path, attrs: u32) -> io::Result<()> {

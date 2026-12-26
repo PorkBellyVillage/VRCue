@@ -2,7 +2,7 @@
 //! original binary on unknown syntax, disallowed routes, timeouts and failures.
 mod extraction;
 use crate::{
-    install::{Game, Original},
+    install::{Binding, Game, Original},
     pipe::{self, Channel},
     protocol::{Access, LIMIT, Reply, Request, public_http},
 };
@@ -11,11 +11,10 @@ use std::{
     ffi::OsString,
     io::{Write, stderr, stdout},
     os::windows::process::CommandExt,
-    path::Path,
     process::Command,
     time::Duration,
 };
-use tokio::io::AsyncWriteExt;
+use tokio::{io::AsyncWriteExt, net::windows::named_pipe::NamedPipeClient};
 
 fn parse(args: &[OsString]) -> Option<Request> {
     let mut args = args.iter();
@@ -82,10 +81,49 @@ fn parse(args: &[OsString]) -> Option<Request> {
     })
 }
 
-async fn ask(root: &Path, request: &Request) -> Result<Reply> {
-    let mut client = pipe::open(root, Channel::Player)
-        .await
-        .context("IPC connect")?;
+fn missing(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<std::io::Error>()
+        .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// Only a missing pipe on an eligible playback request can start the worker.
+/// Never replay a request after sending any bytes to the service.
+async fn playback_pipe(game: &Game, binding: &Binding, wake: bool) -> Result<NamedPipeClient> {
+    let open = || pipe::open(&binding.root, Channel::Player);
+    match open().await {
+        Err(e) if wake && missing(&e) => (),
+        result => return result,
+    }
+    let lock = game.install_lock(false)?;
+    let mut started = false;
+    tokio::time::timeout(Duration::from_secs(4), async {
+        loop {
+            if !started {
+                match lock.try_lock() {
+                    Ok(()) => {
+                        // A concurrent launch may have finished before we got the lock.
+                        match open().await {
+                            Err(e) if missing(&e) => (),
+                            result => return result,
+                        }
+                        game.start_host(binding)?;
+                        started = true;
+                    }
+                    Err(std::fs::TryLockError::WouldBlock) => (),
+                    Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            match open().await {
+                Err(e) if missing(&e) => (),
+                result => return result,
+            }
+        }
+    })
+    .await?
+}
+
+async fn ask(mut client: NamedPipeClient, request: &Request) -> Result<Reply> {
     pipe::send(&mut client, request, LIMIT)
         .await
         .context("IPC send")?;
@@ -111,7 +149,13 @@ pub fn check(game: &Game) -> Result<i32> {
     };
     let answer = runtime
         .block_on(async {
-            tokio::time::timeout(Duration::from_secs(3), ask(&b.root, &request)).await
+            tokio::time::timeout(Duration::from_secs(3), async {
+                let client = pipe::open(&b.root, Channel::Player)
+                    .await
+                    .context("IPC connect")?;
+                ask(client, &request).await
+            })
+            .await
         })
         .context("IPC timeout")??;
     match answer {
@@ -123,8 +167,9 @@ pub fn check(game: &Game) -> Result<i32> {
     }
 }
 
-fn call(root: &Path, request: &Request) -> Reply {
-    let wait = if request.access.permits_local() {
+fn call(game: &Game, binding: &Binding, request: &Request) -> Reply {
+    let local = request.access.permits_local();
+    let wait = if local {
         Duration::from_secs(12)
     } else {
         Duration::from_millis(250)
@@ -135,9 +180,18 @@ fn call(root: &Path, request: &Request) -> Reply {
     else {
         return Reply::Original;
     };
-    let answer = runtime.block_on(async { tokio::time::timeout(wait, ask(root, request)).await });
+    let wake = local
+        && public_http(&request.input)
+            .is_some_and(|u| u.host_str().is_some_and(|h| request.access.allows(h)));
+    let answer = runtime.block_on(async {
+        tokio::time::timeout(wait, async {
+            let client = playback_pipe(game, binding, wake).await?;
+            ask(client, request).await
+        })
+        .await
+    });
     match answer {
-        Ok(Ok(reply)) if request.access.permits_local() => reply,
+        Ok(Ok(reply)) if local => reply,
         _ => Reply::Original,
     }
 }
@@ -159,12 +213,12 @@ pub fn run(game: Game, args: Vec<OsString>) -> Result<i32> {
     if let Some(b) = &binding
         && let Some(mut req) = parse(&args)
     {
-        match call(&b.root, &req) {
+        match call(&game, b, &req) {
             Reply::Local(link) if req.access.accepts_link(&link) => return answer(&link),
             Reply::Extract { id, mut route } => {
                 let turn = extraction::Turn::acquire(&id);
                 if turn.as_ref().is_some_and(|t| t.recheck) {
-                    match call(&b.root, &req) {
+                    match call(&game, b, &req) {
                         Reply::Local(link) if req.access.accepts_link(&link) => {
                             return answer(&link);
                         }
@@ -203,7 +257,7 @@ pub fn run(game: Game, args: Vec<OsString>) -> Result<i32> {
                     && media.host_str().is_some_and(|h| req.access.allows(h))
                 {
                     req.resolved = Some(raw.trim().into());
-                    if let Reply::Local(link) = call(&b.root, &req)
+                    if let Reply::Local(link) = call(&game, b, &req)
                         && req.access.accepts_link(&link)
                     {
                         return answer(&link);
@@ -216,7 +270,7 @@ pub fn run(game: Game, args: Vec<OsString>) -> Result<i32> {
                         .any(|key| msg.contains(key))
                     {
                         req.login_required = true;
-                        if let Reply::Local(link) = call(&b.root, &req)
+                        if let Reply::Local(link) = call(&game, b, &req)
                             && req.access.accepts_link(&link)
                         {
                             return answer(&link);

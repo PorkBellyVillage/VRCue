@@ -1,6 +1,7 @@
 //! Explicit, reversible migration of VRChat's URL resolver. Files staged on the
 //! destination volume are checked before a single write-through rename. Neither
 //! an unknown executable nor an old third-party stub is ever used for fallback.
+mod activation;
 pub(crate) mod windows;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,7 @@ pub struct Game {
     pub tools: PathBuf,
     pub target: PathBuf,
     vault: PathBuf,
+    activation: PathBuf,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -125,6 +127,16 @@ impl Stage {
         ensure!(digest(&staged.0)? == hash, "changed");
         Ok(staged)
     }
+    fn bridge(dir: &Path, origin: &Path, hash: &str) -> Result<Self> {
+        let path = dir.join(format!(".vrcue-{}.exe", Uuid::new_v4().simple()));
+        let mut f = windows::create_bridge(&path)?;
+        let staged = Self(path);
+        std::io::copy(&mut File::open(origin)?, &mut f)?;
+        f.sync_all()?;
+        drop(f);
+        ensure!(digest(&staged.0)? == hash, "changed");
+        Ok(staged)
+    }
 }
 impl Drop for Stage {
     fn drop(&mut self) {
@@ -139,10 +151,12 @@ impl Game {
     pub fn current() -> Result<Self> {
         let home = PathBuf::from(env::var_os("USERPROFILE").context("missing")?);
         ensure!(home.is_absolute(), "unsafePath");
-        Ok(Self::at(home.join("AppData/LocalLow/VRChat/VRChat/Tools")))
+        Ok(Self::for_profile(&home))
     }
-    fn at(tools: PathBuf) -> Self {
+    pub(crate) fn for_profile(home: &Path) -> Self {
+        let tools = home.join("AppData/LocalLow/VRChat/VRChat/Tools");
         Self {
+            activation: home.join("AppData/Local/VRCue/Playback.json"),
             target: tools.join(EXE),
             vault: tools.join("VRCue"),
             tools,
@@ -159,6 +173,24 @@ impl Game {
     }
     fn manifest(&self, h: &str) -> PathBuf {
         self.vault.join(format!("bridge-{h}.json"))
+    }
+    /// Startup and replacement serialize on the same file. Only the installer
+    /// creates it, and a link in LocalLow cannot redirect the lock.
+    pub(crate) fn install_lock(&self, create: bool) -> Result<File> {
+        let path = self.vault.join("install.lock");
+        if path.try_exists()? {
+            let m = fs::symlink_metadata(&path)?;
+            ensure!(
+                m.is_file() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
+                "unsafePath"
+            );
+        }
+        Ok(OpenOptions::new()
+            .read(true)
+            .write(create)
+            .create(create)
+            .truncate(false)
+            .open(path)?)
     }
     fn backup(&self, h: &str) -> PathBuf {
         self.vault.join(format!("original-{h}.exe"))
@@ -430,20 +462,7 @@ impl Game {
             fs::create_dir(&self.vault)?;
         }
         checked(&self.vault, true)?;
-        let lockfile = self.vault.join("install.lock");
-        if lockfile.try_exists()? {
-            let m = fs::symlink_metadata(&lockfile)?;
-            ensure!(
-                m.is_file() && m.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0,
-                "unsafePath"
-            );
-        }
-        let lock = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(lockfile)?;
+        let lock = self.install_lock(true)?;
         lock.try_lock().context("busy")?;
         ensure!(digest(&self.target)? == previous, "changed");
         let hash = digest(&original.path)?;
@@ -462,6 +481,7 @@ impl Game {
             let part = Stage::copy(&self.tools, &protected, &hash)?;
             validate(&part.0)?;
             self.publish(&part, &previous, can_unlock)?;
+            self.remove_activation();
             ensure!(
                 digest(&self.target)? == hash
                     && !checked(&self.target, false)?.permissions().readonly(),
@@ -470,7 +490,7 @@ impl Game {
             return Ok(self.audit(root));
         }
         let packaged = packaged.context("package")?;
-        let part = Stage::copy(&self.tools, &bridge, &packaged)?;
+        let part = Stage::bridge(&self.tools, &bridge, &packaged)?;
         let b = Binding {
             root: root.to_owned(),
             bridge: packaged.clone(),
@@ -512,6 +532,7 @@ impl Game {
             state.state == "active" && state.verified && state.read_only,
             "changed"
         );
+        self.register_host(root, &packaged)?;
         Ok(state)
     }
 }
@@ -521,9 +542,10 @@ mod tests {
     #[test]
     fn checks_installed_image_path_and_contents_before_playback() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let game = Game::at(temp.path().join("Tools"));
-        fs::create_dir(&game.tools)?;
-        let packaged = game.tools.join("VRCueBridge.exe");
+        let game = Game::for_profile(temp.path());
+        fs::create_dir_all(&game.tools)?;
+        let packaged = temp.path().join("Tools/VRCueBridge.exe");
+        fs::create_dir(temp.path().join("Tools"))?;
         fs::write(&packaged, b"packaged")?;
         fs::write(&game.target, b"substituted")?;
         assert!(game.authenticate_player(&game.target, temp.path()).is_err());
@@ -535,8 +557,8 @@ mod tests {
     #[test]
     fn refuses_unowned_read_only_target_and_restores_attributes_on_swap_failure() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let game = Game::at(temp.path().join("Tools"));
-        fs::create_dir(&game.tools)?;
+        let game = Game::for_profile(temp.path());
+        fs::create_dir_all(&game.tools)?;
         fs::write(&game.target, b"unchanged")?;
         let hash = digest(&game.target)?;
         let original = fs::metadata(&game.target)?.permissions();
@@ -561,8 +583,8 @@ mod tests {
             return Ok(());
         }
         let temp = tempfile::tempdir()?;
-        let game = Game::at(temp.path().join("Tools"));
-        fs::create_dir(&game.tools)?;
+        let game = Game::for_profile(temp.path());
+        fs::create_dir_all(&game.tools)?;
         fs::write(&game.target, b"before")?;
         let previous = digest(&game.target)?;
         let staged = Stage::create(&game.tools, "exe", &b"after"[..])?;
@@ -582,8 +604,8 @@ mod tests {
     #[test]
     fn rejects_unsigned_stub_and_backup() -> Result<()> {
         let temp = tempfile::tempdir()?;
-        let g = Game::at(temp.path().join("Tools"));
-        fs::create_dir(&g.tools)?;
+        let g = Game::for_profile(temp.path());
+        fs::create_dir_all(&g.tools)?;
         fs::write(&g.target, b"fake resolver")?;
         fs::write(g.tools.join("yt-dlp.exe.bkp"), b"fake signed backup")?;
         assert!(!g.audit(temp.path()).verified);

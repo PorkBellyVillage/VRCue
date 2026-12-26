@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! One owner of SQLite, transfers and playback leases per portable install.
-//! Desktop exit disables new resolutions. Existing media sessions drain here.
+//! A verified resolver can start the worker without a desktop or WebView.
 mod dispatch;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -10,7 +10,7 @@ use std::{
         Arc,
         atomic::{AtomicU32, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -36,6 +36,7 @@ fn desktop(pid: u32, root: &Path) -> bool {
 struct Service {
     core: Arc<Core>,
     owner: AtomicU32,
+    detached_request: parking_lot::Mutex<Option<Instant>>,
     limit: Semaphore,
 }
 impl Service {
@@ -52,6 +53,7 @@ impl Service {
                 "Already attached"
             );
             self.owner.store(pid, Ordering::Release);
+            *self.detached_request.lock() = None;
         }
         ensure!(
             pid == self.owner.load(Ordering::Acquire),
@@ -117,11 +119,14 @@ impl Service {
                 .logs
                 .info("resolver", event::bridge_received(domain));
         }
-        let result = if !self.present() || self.core.listen_port() == 0 {
+        let result = if self.core.listen_port() == 0 {
             Reply::Original
         } else if request.input == protocol::CHECK {
             Reply::Ready
         } else {
+            if !self.present() && request.access.permits_local() {
+                *self.detached_request.lock() = Some(Instant::now());
+            }
             timeout(Duration::from_secs(10), self.core.prepare_vrchat(request))
                 .await
                 .unwrap_or_else(|_| {
@@ -179,10 +184,7 @@ impl Service {
 #[tokio::main(flavor = "multi_thread", worker_threads = 4)]
 async fn main() -> Result<()> {
     let mut args = env::args().skip(1);
-    ensure!(
-        args.next().as_deref() == Some("--owner"),
-        "Launch VRCue.exe"
-    );
+    let mode = args.next().context("Launch VRCue.exe")?;
     let pid = args.next().context("Missing owner")?.parse::<u32>()?;
     let system = args.next().unwrap_or_default();
     let exe = env::current_exe()?;
@@ -192,7 +194,19 @@ async fn main() -> Result<()> {
     } else {
         dir
     };
-    ensure!(desktop(pid, root), "Launch VRCue.exe");
+    let owner = match mode.as_str() {
+        "--owner" if desktop(pid, root) => pid,
+        "--player" => {
+            let game = Game::current()?;
+            game.authenticate_player(&pipe::image(pid)?, root)?;
+            ensure!(
+                pipe::same_path(&game.binding()?.root, root),
+                "Resolver mismatch"
+            );
+            0
+        }
+        _ => anyhow::bail!("Launch VRCue.exe"),
+    };
     let mut ui = Channel::Manager.server(root, true)?;
     let mut player = Channel::Player.server(root, true)?;
     let mut browser = Channel::Browser.server(root, true)?;
@@ -222,7 +236,8 @@ async fn main() -> Result<()> {
     core.start_workers(true);
     let service = Arc::new(Service {
         core: core.clone(),
-        owner: AtomicU32::new(pid),
+        owner: AtomicU32::new(owner),
+        detached_request: parking_lot::Mutex::new((owner == 0).then(Instant::now)),
         limit: Semaphore::new(64),
     });
     let mut check = tokio::time::interval(Duration::from_millis(750));
@@ -244,7 +259,15 @@ async fn main() -> Result<()> {
                 service.accept(ready,Channel::Player);
             }
             _=check.tick()=>{
-                if !service.present() && service.limit.available_permits()==64 && !core.has_playback(|| Game::blocker() == Some("game")){break}
+                if !service.present() && service.limit.available_permits() == 64 {
+                    // Allow time for the first range request, even before a
+                    // game session exists. Keep extraction alive during play.
+                    let recent = service.detached_request.lock()
+                        .is_some_and(|at| at.elapsed() < Duration::from_secs(15));
+                    if !recent && !core.has_playback(|| Game::blocker() == Some("game")) {
+                        break;
+                    }
+                }
             }
         }
     }
