@@ -10,11 +10,12 @@
   import Modal from '../../components/Modal.svelte'
   import DomainList from './DomainList.svelte'
   import GroupFolder from './GroupFolder.svelte'
+  import GroupDownloadDialog from './GroupDownloadDialog.svelte'
   let data = $state.raw<Sources>({ groups: [], domains: [], canUndo: false })
   let key = $state('pending'),
     q = $state(''),
     selected = $state<string[]>([])
-  let dialog = $state<'create' | 'rename' | 'host' | ''>(''),
+  let dialog = $state<'create' | 'rename' | 'host' | 'download' | ''>(''),
     text = $state(''),
     hostList = $state<string[]>([])
   let first = true,
@@ -87,8 +88,10 @@
     try {
       const result = await api.editGroup(change)
       if (change.action !== 'domainPolicy') key = result.key
-      if (change.action !== 'domainPolicy') selected = []
-      q = ''
+      if (change.action !== 'download') {
+        if (change.action !== 'domainPolicy') selected = []
+        q = ''
+      }
       dialog = ''
       await load()
       await refresh()
@@ -97,7 +100,9 @@
           ? t('sources.deferred', { count: result.deferred })
           : change.action === 'undo'
             ? t('sources.undone')
-            : t('sources.updated'),
+            : change.action === 'download'
+              ? t('settings.saved')
+              : t('sources.updated'),
       )
     } catch (e) {
       handle(e)
@@ -127,7 +132,8 @@
           edit({ action: 'move', key: current.key, hosts }),
         )
       } else edit({ action: 'move', key: current.key, hosts })
-    } else if (dialog) edit({ action: dialog, key: current.key, name: text.trim(), hosts: hostList })
+    } else if (dialog === 'create' || dialog === 'rename')
+      edit({ action: dialog, key: current.key, name: text.trim(), hosts: hostList })
   }
   function setPolicy(n: number) {
     edit({ action: 'policy', key: current.key, policy: n })
@@ -215,6 +221,25 @@
           </div>{/if}
         <small>{current.policy === -1 ? t('sources.recordHint') : t('sources.ruleHint')}</small>
       </div>
+      {#if ui.summary}
+        {@const prefs = ui.summary.prefs}
+        {@const limits = current.download ?? prefs}
+        <div class="policy spread downloads">
+          <div>
+            <h3>{t('download.group')}</h3>
+            <small>
+              {current.download ? '' : t('download.inherited') + ' · '}
+              {t('download.summary', {
+                jobs: Math.min(limits.jobs, prefs.jobs),
+                threads: limits.threads,
+              })}
+            </small>
+          </div>
+          <button type="button" class="link" onclick={() => open('download')}>
+            {t('download.edit')}
+          </button>
+        </div>
+      {/if}
       <DomainList
         {current}
         {rows}
@@ -234,7 +259,9 @@
     <button class="link" onclick={() => (q = '')}>{t('common.clearSearch')}</button>
   </div>
 {/if}
-{#if dialog}
+{#if dialog === 'download' && current && ui.summary}
+  <GroupDownloadDialog group={current} prefs={ui.summary.prefs} close={() => (dialog = '')} {edit} />
+{:else if dialog}
   <Modal
     title={dialog === 'create'
       ? t('sources.create')
@@ -375,6 +402,10 @@
   }
   .policy:last-child {
     border: 0;
+  }
+  .downloads small {
+    display: block;
+    margin-top: 5px;
   }
   .segment {
     margin: 12px 0;

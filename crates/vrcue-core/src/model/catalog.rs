@@ -1,5 +1,4 @@
-use super::now;
-use super::validate_policy;
+use super::{DownloadLimits, now, validate_policy};
 use crate::i18n::text;
 use crate::paths::folder_name;
 use anyhow::{Context, Result, bail, ensure};
@@ -33,6 +32,8 @@ pub struct Group {
     pub key: String,
     pub name: String,
     pub policy: i32,
+    #[serde(default)]
+    pub download: Option<DownloadLimits>,
 }
 impl Group {
     /// Display names are localized and editable. Physical folders never depend on them.
@@ -75,6 +76,7 @@ impl Default for Catalog {
             groups: vec![Group {
                 key: "pending".into(),
                 name: "待标注".into(),
+                download: None,
                 policy: rules["unknown"]["retention"]["hours"]
                     .as_i64()
                     .expect("default retention for unassigned domains")
@@ -87,6 +89,7 @@ impl Default for Catalog {
             c.groups.push(Group {
                 key: key.into(),
                 name: g["label"].as_str().unwrap().into(),
+                download: None,
                 policy: g["retention"]["hours"].as_i64().unwrap_or(0) as i32,
             });
             for h in g["hosts"].as_array().unwrap() {
@@ -196,6 +199,7 @@ impl Catalog {
                         key: key.clone(),
                         name: name.into(),
                         policy: p,
+                        download: None,
                     });
                 } else {
                     ensure!(key != "pending", text::group_reserved());
@@ -214,6 +218,16 @@ impl Catalog {
                     .find(|g| g.key == key)
                     .context(text::group_missing())?
                     .policy = p;
+            }
+            "download" => {
+                if let Some(limits) = change.download {
+                    limits.validate()?;
+                }
+                self.groups
+                    .iter_mut()
+                    .find(|g| g.key == key)
+                    .context(text::group_missing())?
+                    .download = change.download;
             }
             "domainPolicy" => {
                 if let Some(p) = change.policy {
@@ -257,12 +271,25 @@ pub struct GroupChange {
     pub key: String,
     pub name: String,
     pub policy: Option<i32>,
+    pub download: Option<DownloadLimits>,
     pub hosts: Vec<String>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_groups_inherit_global_download_settings() -> Result<()> {
+        let mut old = serde_json::to_value(Catalog::default())?;
+        for group in old["groups"].as_array_mut().unwrap() {
+            group.as_object_mut().unwrap().remove("download");
+        }
+        let catalog: Catalog = serde_json::from_value(old)?;
+        assert!(catalog.groups.iter().all(|g| g.download.is_none()));
+        Ok(())
+    }
+
     #[test]
     fn dudufit_migrates_once_without_resetting_manual_choices() -> Result<()> {
         let host = "api.dudufit.dance";

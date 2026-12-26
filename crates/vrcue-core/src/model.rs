@@ -8,7 +8,7 @@ use anyhow::{Result, ensure};
 pub use catalog::{Catalog, Domain, Group, GroupChange, normalize_host};
 pub(crate) use media::PlaybackVersion;
 pub use media::{Media, Status};
-pub use preferences::Preferences;
+pub use preferences::{DownloadLimits, Preferences};
 use sha2::{Digest, Sha256};
 
 pub const BLOCK: u64 = 1024 * 1024;

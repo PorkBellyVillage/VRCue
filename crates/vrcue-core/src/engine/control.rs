@@ -52,15 +52,8 @@ impl Core {
                         || s.media.get(&session.id).is_some_and(|m| m.private))
             });
         }
-        let count = s.flights.len().saturating_sub(prefs.jobs as usize);
-        let mut cancel = 0;
-        for (id, job) in &s.flights {
-            if !s.active(id) && (cancel < count || (!prefs.preload && s.get(id)?.auto)) {
-                cancel += 1;
-                job.cancel()
-            }
-        }
         drop(s);
+        self.read_changed.send_replace(());
         self.wake.notify_one();
         self.logs
             .info("system", event::settings(prefs.jobs, prefs.threads));
@@ -69,6 +62,8 @@ impl Core {
     pub fn change_group(&self, change: GroupChange) -> Result<GroupResult> {
         let mut s = self.store.lock();
         let key = s.change_group(change, &self.paths)?;
+        self.read_changed.send_replace(());
+        self.wake.notify_one();
         self.recent
             .lock()
             .retain(|host, _| s.catalog.classify(host).1 != RECORD_ONLY);

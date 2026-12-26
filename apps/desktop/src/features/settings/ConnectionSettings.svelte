@@ -50,7 +50,7 @@
   </div>
   <div class="spread">
     <div>{t('download.threads')}<small>{t('download.rangeHint')}</small></div>
-    <Stepper label={t('download.threadsLabel')} min={1} max={16} bind:value={draft.threads} />
+    <Stepper label={t('download.threadsLabel')} min={1} max={32} bind:value={draft.threads} />
   </div>
   <div class="budget row">
     <Network />{t('download.budget', {
@@ -59,6 +59,10 @@
       threads: draft.threads || 0,
     })}{#if draft.jobs * draft.threads > 32}
       · {t('download.cap')}{/if}
+  </div>
+  <div class="spread">
+    <div>{t('download.group')}<small>{t('download.groupHint')}</small></div>
+    <button type="button" class="link" onclick={() => go('sources')}>{t('download.manage')}</button>
   </div>
   <div class="spread">
     <div>{t('download.limit')}<small>{t('download.limitHint')}</small></div>

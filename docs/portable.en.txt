@@ -8,6 +8,12 @@ Getting started
 4. Play a video in a world. Check the playback log in Settings for actual data served to VRChat. By default, VRCue schedules all distinct videos identified in new public queue messages and respects your download limits. Ordinary playback markers identify the source only.
 5. You can add a direct media or YouTube link in Overview. Open its details to preview the file or copy a local playback URL. These URLs expire after 30 minutes of inactivity. Keep them private.
 
+Group download limits
+
+Select a group in Sources and choose Edit limits to allow 1–8 simultaneous downloads and 1–32 threads per video. If PyPyDance rejects requests, try one download at a time with 1–2 threads per video. Choose Use global defaults to remove the override.
+
+Groups without an override follow Settings → Downloads. All groups share the global download slots and up to 32 range connections. Playback takes priority. The actual thread count depends on the server's support for range requests.
+
 Playback decoders
 
 VRCue checks Windows decoders in the background on every launch, including tray startup. Caching and playback requests remain available. By default, WinGet waits 10 seconds after the check, then installs missing free VP9, AV1, MPEG-2 and Web Media Extensions (Ogg Vorbis) from Microsoft Store. This accepts the source and extension agreements. Windows manages these extensions separately from the portable folder.

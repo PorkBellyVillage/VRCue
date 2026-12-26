@@ -23,7 +23,7 @@ use tokio::{
 use vrcue_bridge::protocol::{Access, Reply, Request, local_link};
 use vrcue_core::{
     Core,
-    model::{BLOCK, GroupChange, Status},
+    model::{BLOCK, DownloadLimits, GroupChange, Status},
     paths::Layout,
 };
 #[derive(Clone)]
@@ -302,6 +302,51 @@ async fn wait_status(core: &Core, id: &str, status: Status) -> Result<()> {
         }
     })
     .await?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 3)]
+async fn group_limits_control_live_range_requests_and_queued_downloads() -> Result<()> {
+    let t = setup().await?;
+    t.core.change_group(GroupChange {
+        action: "move".into(),
+        key: "pypy".into(),
+        hosts: vec!["127.0.0.1".into()],
+        ..Default::default()
+    })?;
+    let set_limits = |jobs, threads| {
+        t.core.change_group(GroupChange {
+            action: "download".into(),
+            key: "pypy".into(),
+            download: Some(DownloadLimits { jobs, threads }),
+            ..Default::default()
+        })
+    };
+    set_limits(1, 1)?;
+    let first = t.core.add(&format!("{}/first", t.url), "", None)?;
+    let wait_calls = async |count| {
+        timeout(Duration::from_secs(5), async {
+            while t.upstream.calls.load(Ordering::SeqCst) < count {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+    };
+    // Block zero succeeds, then every subsequent range waits at the gate.
+    wait_calls(2).await?;
+    let second = t.core.add(&format!("{}/second", t.url), "", None)?;
+    sleep(Duration::from_millis(100)).await;
+    assert_eq!(t.upstream.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(t.core.item(&second)?.status, Status::Queued);
+    set_limits(1, 3)?;
+    wait_calls(4).await?;
+    assert_eq!(t.core.item(&second)?.status, Status::Queued);
+    set_limits(2, 3)?;
+    wait_calls(8).await?;
+    assert_eq!(t.upstream.calls.load(Ordering::SeqCst), 8);
+    t.release.send(true)?;
+    wait_status(&t.core, &first, Status::Complete).await?;
+    wait_status(&t.core, &second, Status::Complete).await?;
+    Ok(())
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]

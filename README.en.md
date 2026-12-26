@@ -18,6 +18,7 @@ The screenshots use simulated videos, statistics and diagnostic results.
 
 - **Video resolution and downloads.** VRCue automatically handles supported videos passed through VRChat’s resolver. You can also add direct media URLs or YouTube links. Supported formats include common HTTP(S) media files, unencrypted HLS, and static DASH video on demand.
 - **Public queue preloading.** VRCue detects queued videos, removes duplicates, and starts downloading ahead of playback. If a world provides no queue data, caching starts with the first playback request.
+- **Group download limits.** Select a group in Sources and choose Edit limits to set simultaneous downloads and threads per video. If PyPyDance rejects requests, try one download at a time with 1–2 threads per video. Other groups keep their own settings.
 - **Local HTTP streaming.** Start watching while the download is still in progress. In-game playback, seeking, and desktop previews share the same cache. Replays read from disk whenever possible.
 - **Automatic archiving by source.** VRCue files completed downloads by source. By default, new PyPyDance, WannaDance, and DuDuFit videos use persistent storage, while YouTube videos are kept for seven days.
 - **Video source management.** VRCue discovers new domains automatically. Create groups, move domains in bulk, and set individual rules to keep videos persistently, expire them after a set time, or log the source without caching.

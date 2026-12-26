@@ -120,7 +120,7 @@ impl Core {
                 },
             );
             ensure!(!pending.is_empty(), text::no_segment());
-            // At most 16 futures. Poll in place so a seek can drop one
+            // At most 32 futures. Poll in place so a seek can drop one
             // speculative request immediately without detaching a writer.
             let next = poll_fn(|cx| {
                 for f in pending.values_mut() {

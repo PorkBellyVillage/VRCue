@@ -2,6 +2,22 @@ use super::normalize_host;
 use crate::i18n::text;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Debug)]
+pub struct DownloadLimits {
+    pub jobs: u8,
+    pub threads: u8,
+}
+impl DownloadLimits {
+    pub fn validate(self) -> Result<()> {
+        ensure!(
+            (1..=8).contains(&self.jobs) && (1..=32).contains(&self.threads),
+            text::jobs_range()
+        );
+        Ok(())
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Preferences {
@@ -66,10 +82,11 @@ impl Preferences {
             matches!(self.theme.as_str(), "system" | "light" | "dark"),
             text::theme_invalid()
         );
-        ensure!(
-            (1..=8).contains(&self.jobs) && (1..=16).contains(&self.threads),
-            text::jobs_range()
-        );
+        DownloadLimits {
+            jobs: self.jobs,
+            threads: self.threads,
+        }
+        .validate()?;
         ensure!((1..=100_000).contains(&self.quota_gb), text::quota_range());
         ensure!(
             (0.0..=99999.0).contains(&self.limit) && (self.limit == 0.0 || self.limit >= 0.1),
@@ -96,6 +113,26 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn download_limits_validate_global_and_group_bounds() {
+        for (jobs, threads, valid) in [
+            (1, 1, true),
+            (8, 32, true),
+            (0, 1, false),
+            (9, 1, false),
+            (1, 0, false),
+            (1, 33, false),
+        ] {
+            let p = Preferences {
+                jobs,
+                threads,
+                ..Default::default()
+            };
+            assert_eq!(p.validate().is_ok(), valid);
+            assert_eq!(DownloadLimits { jobs, threads }.validate().is_ok(), valid);
+        }
+    }
+
     #[test]
     fn old_preferences_get_auto_and_keep_their_values() {
         let old: Preferences =

@@ -198,8 +198,9 @@ impl Core {
         if let Some(plan) = probe.plan.take() {
             self.segmented(id, &mut file, plan, &p).await?;
         } else if probe.ranged {
+            let threads = self.store.lock().download_threads(&m);
             self.logs
-                .info("download", event::ranges(label, p.threads, blocks.len()));
+                .info("download", event::ranges(label, threads, blocks.len()));
             self.ranged(id, &mut file, &mut probe, blocks).await?;
         } else {
             self.logs.info("download", event::single(label));

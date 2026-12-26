@@ -2,9 +2,66 @@
 use anyhow::Result;
 use vrcue_core::{
     Core,
-    model::{GroupChange, Source},
+    model::{DownloadLimits, GroupChange, Source},
     paths::Layout,
 };
+
+#[test]
+fn group_download_limits_survive_rename_restart_reset_and_undo() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let c = Core::open(Layout::at(root.path())?)?;
+    let key = c
+        .change_group(GroupChange {
+            action: "create".into(),
+            name: "Local video".into(),
+            ..Default::default()
+        })?
+        .key;
+    let change = |download| GroupChange {
+        action: "download".into(),
+        key: key.clone(),
+        download,
+        ..Default::default()
+    };
+    let limits = Some(DownloadLimits {
+        jobs: 1,
+        threads: 32,
+    });
+    c.change_group(change(limits))?;
+    c.change_group(GroupChange {
+        action: "rename".into(),
+        key: key.clone(),
+        name: "Renamed".into(),
+        ..Default::default()
+    })?;
+    drop(c);
+    let c = Core::open(Layout::at(root.path())?)?;
+    let saved = || {
+        c.sources()
+            .groups
+            .into_iter()
+            .find(|g| g.key == key)
+            .unwrap()
+            .download
+    };
+    assert_eq!(saved(), limits);
+    assert!(
+        c.change_group(change(Some(DownloadLimits {
+            jobs: 1,
+            threads: 33
+        })))
+        .is_err()
+    );
+    assert_eq!(saved(), limits);
+    c.change_group(change(None))?;
+    assert_eq!(saved(), None);
+    c.change_group(GroupChange {
+        action: "undo".into(),
+        ..Default::default()
+    })?;
+    assert_eq!(saved(), limits);
+    Ok(())
+}
 
 #[test]
 fn secrets_never_enter_views_and_clearing_login_survives_restart() -> Result<()> {

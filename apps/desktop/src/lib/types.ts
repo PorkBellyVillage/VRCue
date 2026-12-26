@@ -2,7 +2,8 @@ import type { Language, Preference } from '../i18n/index.svelte'
 export const pages = ['overview', 'cache', 'sources', 'logs', 'diagnostics', 'settings'] as const
 export type View = (typeof pages)[number]
 export type Tone = 'system' | 'light' | 'dark'
-export type Group = { key: string; name: string; policy: number }
+export type DownloadLimits = { jobs: number; threads: number }
+export type Group = { key: string; name: string; policy: number; download: DownloadLimits | null }
 export type Breakdown = [number, number, number, number]
 export type Domain = {
   info: { host: string; group: string; first: number; last: number; seen: number; policy: number | null }
@@ -12,11 +13,12 @@ export type Domain = {
 }
 export type Sources = { groups: Group[]; domains: Domain[]; canUndo: boolean }
 export type GroupChange = {
-  action: 'move' | 'policy' | 'create' | 'rename' | 'undo' | 'domainPolicy' | 'delete'
+  action: 'move' | 'policy' | 'download' | 'create' | 'rename' | 'undo' | 'domainPolicy' | 'delete'
   key?: string
   name?: string
   hosts?: string[]
   policy?: number | null
+  download?: DownloadLimits | null
 }
 export type ResolverState =
   'active' | 'disconnected' | 'legacy' | 'original' | 'repair' | 'missing' | 'unknown'

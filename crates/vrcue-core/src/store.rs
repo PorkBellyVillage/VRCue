@@ -69,6 +69,9 @@ impl Store {
             catalog.groups.first().is_some_and(|g| g.key == "pending"),
             text::store_invalid()
         );
+        for limits in catalog.groups.iter().filter_map(|g| g.download) {
+            limits.validate()?;
+        }
         fs::create_dir_all(paths.cache(&prefs.cache_dir)?)?;
         if catalog.upgrade()? {
             Self::prepare_folders(&catalog, paths, &prefs.cache_dir)?;
@@ -252,9 +255,16 @@ impl Store {
             .as_ref()
             .and_then(|(id, until)| (Instant::now() < *until).then_some(id.as_str()))
     }
+    pub fn download_threads(&self, m: &Media) -> u8 {
+        self.catalog
+            .classify(&m.host)
+            .0
+            .download
+            .map_or(self.prefs.threads, |limits| limits.threads)
+    }
     pub fn range_limit(&self, id: &str) -> Result<usize> {
-        let max = self.prefs.threads as usize;
         let m = self.get(id)?;
+        let max = self.download_threads(m) as usize;
         // On a cold VRChat handoff, spend the first request on the header
         // (or initial seek) before competing with our own read-ahead.
         if self.starting_id() == Some(id)

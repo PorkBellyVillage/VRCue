@@ -51,7 +51,7 @@ pub struct Core {
     read_changed: watch::Sender<()>,
     wake: Notify,
     throttle: Mutex<Instant>,
-    // Bound payload memory even when all eight jobs request sixteen connections.
+    // Bound payload memory across all groups, regardless of per-video limits.
     block_slots: Semaphore,
     started: Instant,
     rates: Mutex<VecDeque<(i64, u64, u64)>>,
