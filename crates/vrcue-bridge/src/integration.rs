@@ -297,7 +297,7 @@ fn configure_plan(
                 install::digest(&game.target)? == previous && previous == hash,
                 "changed"
             );
-            game.register_host(root, &hash)?;
+            game.register_playback(root, &hash)?;
             game.audit(root)
         } else {
             game.change_checked(root, true, Some((&previous, &hash)))?
@@ -471,7 +471,7 @@ fn automatic_change(
     if !published || !audit.read_only {
         game.change_checked(&c.root, true, Some((&previous, packaged)))?;
     } else {
-        game.register_host(&c.root, packaged)?;
+        game.register_playback(&c.root, packaged)?;
     }
     if !fresh {
         c.image = packaged.to_owned();
@@ -486,7 +486,7 @@ pub fn reconcile(
     game: &Game,
     root: &Path,
     inspect: bool,
-    pin: Option<&str>,
+    pins: Option<(&str, &str)>,
 ) -> Result<&'static str> {
     let _guard = lock(root)?;
     let mut c = Consent::load(game, root)?;
@@ -495,33 +495,49 @@ pub fn reconcile(
     }
     let fresh = c.auto && c.image.is_empty() && c.update.is_none();
     let packaged = install::digest(&install::product_bridge(root)).context("package")?;
+    // A release can update the worker or desktop without changing the bridge.
+    // Only renew activation for this desktop's own pair of companions.
+    let _host = if c.auto
+        && (inspect || fresh || packaged != c.image || c.update.is_some())
+        && let Some((bridge, host)) = pins
+    {
+        ensure!(packaged == bridge, "package");
+        Some(install::pin_image(&crate::pipe::host_path(root), host).context("package")?)
+    } else {
+        None
+    };
     if fresh || packaged != c.image {
-        return automatic_change(game, &mut c, fresh, &packaged, pin);
+        return automatic_change(game, &mut c, fresh, &packaged, pins.map(|p| p.0));
     }
     if c.update.is_some() {
         return maintain_update(game, &mut c, inspect);
     }
     // A failed proxy check must never prevent repairing a signed resolver.
     if c.auto && inspect {
-        if Game::blocker().is_some() {
-            return Ok(
-                if install::digest(&game.target).ok().as_ref() == Some(&c.image) {
-                    "idle"
-                } else {
-                    "waiting"
-                },
-            );
+        let busy = Game::blocker().is_some();
+        let previous = install::digest(&game.target);
+        if busy && previous.as_ref().ok() != Some(&c.image) {
+            return Ok("waiting");
         }
-        let previous = install::digest(&game.target)?;
+        let previous = previous?;
         let state = game.audit(root);
-        if state.verified
-            && ((state.state == "original" && !state.read_only)
-                || (state.state == "active" && !state.read_only))
+        if state.state == "active" && state.verified && state.read_only {
+            if pins.is_some() {
+                game.register_playback(root, &packaged)?;
+            }
+        } else if busy {
+            return Ok("waiting");
+        } else if state.verified
+            && !state.read_only
+            && matches!(state.state.as_str(), "original" | "active")
         {
             game.change_checked(root, true, Some((&previous, &c.image)))?;
             return Ok("reconnected");
-        } else if state.state != "active" || !state.verified {
+        } else {
             return Ok("review");
+        }
+        if busy {
+            return Ok("idle");
         }
     }
     if c.network

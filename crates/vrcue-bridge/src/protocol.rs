@@ -49,6 +49,13 @@ pub struct Request {
     #[serde(default)]
     pub login_required: bool,
 }
+impl Request {
+    pub fn can_wake(&self) -> bool {
+        self.access.permits_local()
+            && public_http(&self.input)
+                .is_some_and(|u| u.host_str().is_some_and(|h| self.access.allows(h)))
+    }
+}
 #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum ExtractionRoute {
     Inherit,

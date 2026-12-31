@@ -79,10 +79,12 @@ for (const name of ['VRCueBridge.exe', 'VRCueHost.exe', 'VRCueBrowser.exe']) {
   verifyExe(component)
   files.set('Tools/' + name, component)
 }
-assert(
-  exe.includes(sha(files.get('Tools/VRCueBridge.exe'))),
-  'Rebuild with node scripts/release/build.mjs to bind the packaged resolver',
-)
+for (const name of ['VRCueBridge.exe', 'VRCueHost.exe']) {
+  assert(
+    exe.includes(sha(files.get('Tools/' + name))),
+    'Rebuild with node scripts/release/build.mjs to bind ' + name,
+  )
+}
 for (const tool of json('scripts/release/tools.lock.json')) {
   const bytes = read(path.join('target/portable-tools', tool.extract || tool.name))
   assert.equal(sha(bytes), tool.extractedSha256 || tool.sha256, tool.output + ' failed validation')

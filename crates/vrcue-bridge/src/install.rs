@@ -2,6 +2,7 @@
 //! destination volume are checked before a single write-through rename. Neither
 //! an unknown executable nor an old third-party stub is ever used for fallback.
 mod activation;
+pub(crate) use activation::pin_image;
 pub(crate) mod windows;
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -532,7 +533,7 @@ impl Game {
             state.state == "active" && state.verified && state.read_only,
             "changed"
         );
-        self.register_host(root, &packaged)?;
+        self.register_playback(root, &packaged)?;
         Ok(state)
     }
 }

@@ -20,5 +20,12 @@ const build = (packages, env = process.env) =>
     env,
   })
 build(['vrcue-bridge', 'vrcue-runtime'])
-const pin = createHash('sha256').update(readFileSync('target/release/VRCueBridge.exe')).digest('hex')
-build(['vrcue-desktop'], { ...process.env, VRCUE_BRIDGE_PIN: pin })
+const pin = (name) =>
+  createHash('sha256')
+    .update(readFileSync('target/release/' + name))
+    .digest('hex')
+build(['vrcue-desktop'], {
+  ...process.env,
+  VRCUE_BRIDGE_PIN: pin('VRCueBridge.exe'),
+  VRCUE_HOST_PIN: pin('VRCueHost.exe'),
+})

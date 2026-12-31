@@ -11,7 +11,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { promisify } from 'node:util'
 import { DatabaseSync } from 'node:sqlite'
 import assert from 'node:assert/strict'
-import { createQaWorkspace, desktopFixture, desktops } from './workspace.mjs'
+import { createQaWorkspace, desktopFixture } from './workspace.mjs'
 
 const invoke = promisify(execFile)
 const playSample = process.argv.includes('--public-playback')
@@ -50,7 +50,7 @@ const portable = path.join(app, 'Tools')
 const bridge = path.join(portable, 'VRCueBridge.exe')
 const host = path.join(portable, 'VRCueHost.exe')
 const desktop = path.join(app, 'VRCue.exe')
-const env = { ...process.env, USERPROFILE: profile, VRCUE_FIXTURE_HOST: host }
+const env = { ...process.env, USERPROFILE: profile }
 assert.equal(process.platform, 'win32')
 const desktopSource = desktopFixture()
 assert(
@@ -224,20 +224,34 @@ const stop = async () => {
     ui.kill()
     await exited
   }
+  fixtureProcess(desktop, true)
 }
-const fixtureHost = (stop = false) => {
-  assert(host.startsWith(root + path.sep) && path.basename(host) === 'VRCueHost.exe')
+const fixtureProcess = (exe, stop = false) => {
+  assert(exe.startsWith(root + path.sep) && [host, desktop].includes(exe))
   const cmd =
-    "$service=Get-Process -Name 'VRCueHost' -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:VRCUE_FIXTURE_HOST }; " +
+    '$service=Get-Process -Name $env:VRCUE_FIXTURE_NAME -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $env:VRCUE_FIXTURE_EXE }; ' +
     (stop
       ? 'if($service){ Stop-Process -InputObject $service -ErrorAction Stop; $service.WaitForExit(6000) }'
       : 'if($service){$service.Id}') +
     '; exit 0'
   return execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', cmd], {
-    env,
+    env: { ...env, VRCUE_FIXTURE_NAME: path.basename(exe, '.exe'), VRCUE_FIXTURE_EXE: exe },
     windowsHide: true,
     encoding: 'utf8',
   }).trim()
+}
+const fixtureHost = (stop) => fixtureProcess(host, stop)
+const checkTray = async () => {
+  await until(() => fixtureProcess(desktop))
+  const id = fixtureProcess(desktop)
+  assert.match(id, /^\d+$/, 'expected a single tray process')
+  assert(!fs.existsSync(path.join(app, 'Runtime', 'WebView2')), 'Playback opened the main WebView')
+  execFileSync(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-File', 'scripts/qa/reopen-tray.ps1', id, desktop, '0'],
+    { windowsHide: true, timeout: 12000 },
+  )
+  return id
 }
 const local = async (raw) => {
   const link = await run(installed, getArgs(raw)).catch((e) => {
@@ -269,8 +283,7 @@ try {
     assert.equal(await throughMock(original), fallbackInput)
     assert.equal(await throughMock(installed, ['--exp-allow', 'unseen.example.test']), fallbackInput)
     assert.equal(fixtureHost(), '', 'diagnostics and nonlocal requests must not launch the host')
-    const desktopIds = () => [...desktops().matchAll(/"vrcue.exe","(\d+)"/g)].map((m) => m[1]).sort()
-    const before = desktopIds()
+    assert.equal(fixtureProcess(desktop), '', 'diagnostics and nonlocal requests must not open the tray')
     const started = Date.now()
     const cold = await Promise.all(
       Array.from({ length: 6 }, () => local('http://unseen.example.test/original-cold.mp4')),
@@ -282,10 +295,13 @@ try {
     assert((await read(cold[0], 'bytes=0-8191')).equals(buffer.subarray(0, 8192)))
     background = fixtureHost()
     assert.match(background, /^\d+$/)
-    assert.deepEqual(desktopIds(), before, 'playback opened the desktop')
-    console.log('PASS concurrent cold playback started a single worker without the desktop')
+    const tray = await checkTray()
+    await run(desktop, ['--tray'])
+    assert.equal(await checkTray(), tray)
+    console.log('PASS concurrent playback started one worker and one tray icon without a main window')
+  } else {
+    await start()
   }
-  await start()
   assert.match(await run(bridge, ['check']), /OK$/)
   console.log(low ? 'PASS local handshake from LocalLow' : 'PASS local handshake')
   const worker = fixtureHost()
@@ -434,8 +450,8 @@ try {
     assert.match(await run(bridge, ['check']), /OK$/)
     assert((await read(await local(raw))).equals(buffer))
     assert.equal(fixtureHost(), worker)
-    console.log('PASS new requests reuse the detached worker while existing sessions drain')
-    await start()
+    await checkTray()
+    console.log('PASS new requests restore the tray and reuse the detached worker')
     assert.equal(fixtureHost(), worker)
     assert((await read(await local(raw))).equals(buffer))
     assert.equal(delivered, buffer.length)

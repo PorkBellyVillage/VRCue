@@ -17,6 +17,19 @@ struct Activation {
     root: PathBuf,
     bridge: String,
     host: String,
+    #[serde(default)]
+    desktop: String,
+}
+
+/// Keep the verified file read-only through CreateProcess.
+pub(crate) fn pin_image(path: &Path, expected: &str) -> Result<File> {
+    checked(path, false)?;
+    let guard = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(path)?;
+    ensure!(digest(path)? == expected, "Package changed");
+    Ok(guard)
 }
 
 impl Game {
@@ -26,7 +39,7 @@ impl Game {
         Ok(serde_json::from_slice(&fs::read(&self.activation)?)?)
     }
 
-    pub(crate) fn register_host(&self, root: &Path, bridge: &str) -> Result<()> {
+    pub(crate) fn register_playback(&self, root: &Path, bridge: &str) -> Result<()> {
         let dir = self.activation.parent().context("missing")?;
         fs::create_dir_all(dir)?;
         checked(dir, true)?;
@@ -34,6 +47,7 @@ impl Game {
             root: root.into(),
             bridge: bridge.into(),
             host: digest(&host_path(root))?,
+            desktop: digest(&root.join("VRCue.exe"))?,
         };
         if self.activation().is_ok_and(|old| old == record) {
             return Ok(());
@@ -49,7 +63,7 @@ impl Game {
         }
     }
 
-    fn verified_host(&self, binding: &Binding) -> Result<(PathBuf, File)> {
+    fn approved(&self, binding: &Binding) -> Result<Activation> {
         let approved = self.activation()?;
         let root = &approved.root;
         ensure!(
@@ -58,18 +72,19 @@ impl Game {
                 && matches!(root.components().next(), Some(Component::Prefix(p)) if matches!(p.kind(), Prefix::Disk(_))),
             "Unrecognized installation"
         );
-        let host = host_path(root);
         checked(root, true)?;
-        checked(host.parent().context("missing")?, true)?;
-        checked(&host, false)?;
-        let guard = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(&host)?;
+        checked(host_path(root).parent().context("missing")?, true)?;
         ensure!(
-            digest(&host)? == approved.host && digest(&product_bridge(root))? == binding.bridge,
+            digest(&product_bridge(root))? == binding.bridge,
             "Package changed"
         );
+        Ok(approved)
+    }
+
+    fn verified_host(&self, binding: &Binding) -> Result<(PathBuf, File)> {
+        let approved = self.approved(binding)?;
+        let host = host_path(&approved.root);
+        let guard = pin_image(&host, &approved.host)?;
         Ok((host, guard))
     }
 
@@ -80,19 +95,40 @@ impl Game {
             "Resolver mismatch"
         );
         let (host, _guard) = self.verified_host(binding)?;
-        windows::start_player_host(&host, &binding.root)?;
+        windows::start_detached(
+            &host,
+            &binding.root,
+            &format!("VRCueHost.exe --player {}", std::process::id()),
+        )?;
+        Ok(())
+    }
+
+    /// Only the installed worker may launch the tray, including when it has
+    /// outlived the previous desktop. Never accept an executable from LocalLow.
+    pub fn start_tray(&self, root: &Path) -> Result<()> {
+        let binding = self.binding()?;
+        ensure!(
+            same_path(root, &binding.root)
+                && same_path(&std::env::current_exe()?, &host_path(root)),
+            "Worker mismatch"
+        );
+        let approved = self.approved(&binding)?;
+        let desktop = root.join("VRCue.exe");
+        let _guard = pin_image(&desktop, &approved.desktop)?;
+        windows::start_detached(&desktop, root, "VRCue.exe --tray --playback")?;
         Ok(())
     }
 }
 
 #[test]
-fn activation_requires_the_approved_directory_and_both_images() -> Result<()> {
+fn activation_requires_the_approved_directory_and_images() -> Result<()> {
     let temp = tempfile::tempdir()?;
     let game = Game::for_profile(temp.path());
     let root = temp.path().join("app");
     let other = temp.path().join("other");
     for dir in [&root, &other] {
         fs::create_dir_all(dir.join("Tools"))?;
+        fs::write(dir.join("VRCue.exe"), b"desktop")?;
         fs::write(dir.join("Tools/VRCueHost.exe"), b"service")?;
         fs::write(dir.join("Tools/VRCueBridge.exe"), b"resolver")?;
     }
@@ -103,10 +139,17 @@ fn activation_requires_the_approved_directory_and_both_images() -> Result<()> {
         version: String::new(),
     };
     assert!(game.verified_host(&binding).is_err());
-    game.register_host(&root, &binding.bridge)?;
+    game.register_playback(&root, &binding.bridge)?;
     let (host, guard) = game.verified_host(&binding)?;
     assert!(fs::write(&host, b"substituted").is_err());
     drop(guard);
+    let desktop = root.join("VRCue.exe");
+    let approved = game.approved(&binding)?;
+    let guard = pin_image(&desktop, &approved.desktop)?;
+    assert!(fs::write(&desktop, b"substituted").is_err());
+    drop(guard);
+    fs::write(&desktop, b"substituted")?;
+    assert!(pin_image(&desktop, &approved.desktop).is_err());
     binding.root = other;
     assert!(game.verified_host(&binding).is_err());
     binding.root = root.clone();

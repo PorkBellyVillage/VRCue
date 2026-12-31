@@ -16,12 +16,17 @@ use tauri::{Manager, RunEvent};
 use vrcue_core::paths::Layout;
 use vrcue_runtime::Client;
 
-fn run() -> Result<()> {
+fn run(playback: bool) -> Result<()> {
     let context = tauri::generate_context!();
     let youtube = std::env::args_os().any(|arg| arg == "--youtube-window");
     let tray = std::env::args_os().any(|arg| arg == "--tray");
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            // Playback can race a manual launch. A second tray request must
+            // never bring the existing window to the foreground.
+            if args.iter().any(|arg| arg == "--tray") {
+                return;
+            }
             if !args.iter().any(|arg| arg == "--youtube-window") {
                 shell::show(app);
             } else if let Err(e) = youtube_window::show(app, None, false) {
@@ -106,7 +111,7 @@ fn run() -> Result<()> {
             });
             shell::install(app.handle())?;
             app.manage(codecs::Decoders::new(&app.state::<Client>().paths.data));
-            app.state::<codecs::Decoders>().startup();
+            app.state::<codecs::Decoders>().startup(playback);
             if youtube {
                 youtube_window::show(app.handle(), None, false)?;
             } else if !tray {
@@ -137,7 +142,10 @@ fn main() {
         }
         return;
     }
-    if let Err(e) = run() {
+    let playback = std::env::args_os().any(|arg| arg == "--playback");
+    if let Err(e) = run(playback)
+        && !playback
+    {
         system::fatal(&text::startup_failed(format!("{e:#}")));
     }
 }

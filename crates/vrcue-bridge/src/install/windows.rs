@@ -33,11 +33,8 @@ fn wide(p: &Path) -> Vec<u16> {
 /// The resolver's output is a pipe read to EOF by the player. Redirecting
 /// stdio alone can still leave inherited copies of those handles open in the
 /// worker. Do not inherit *any* handles from the short-lived resolver.
-pub(super) fn start_player_host(host: &Path, root: &Path) -> io::Result<()> {
-    let mut args: Vec<u16> = format!("VRCueHost.exe --player {}", std::process::id())
-        .encode_utf16()
-        .chain([0])
-        .collect();
+pub(super) fn start_detached(image: &Path, root: &Path, command: &str) -> io::Result<()> {
+    let mut args: Vec<u16> = command.encode_utf16().chain([0]).collect();
     let startup = STARTUPINFOW {
         cb: size_of::<STARTUPINFOW>() as u32,
         ..Default::default()
@@ -47,7 +44,7 @@ pub(super) fn start_player_host(host: &Path, root: &Path) -> io::Result<()> {
     // is mutable, terminated and contains no player input. No handles escape.
     unsafe {
         if CreateProcessW(
-            wide(host).as_ptr(),
+            wide(image).as_ptr(),
             args.as_mut_ptr(),
             ptr::null(),
             ptr::null(),

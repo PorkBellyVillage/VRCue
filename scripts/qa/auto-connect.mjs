@@ -22,6 +22,7 @@ const exe = path.join(root, 'VRCue.exe')
 const bridge = path.join(root, 'Tools/VRCueBridge.exe')
 const host = path.join(root, 'Tools/VRCueHost.exe')
 const plan = path.join(data, 'Connection.json')
+const activation = path.join(profile, 'AppData/Local/VRCue/Playback.json')
 const env = { ...process.env, USERPROFILE: profile }
 const packages = [exe, bridge, host]
 const version = '0.3.15'
@@ -124,6 +125,18 @@ await launch(() => log().includes('"auto_upgraded"'))
 verify(false)
 assert(!log().includes('"auto_review"'))
 console.log('PASS automatic upgrade in place, backup and maintenance preserved')
+// A worker-only upgrade leaves the protected resolver byte-for-byte identical.
+// Simulate its stale activation record, including the pre-tray schema.
+const approved = JSON.parse(fs.readFileSync(activation, 'utf8'))
+assert.equal(approved.host, hash(host))
+assert.equal(approved.desktop, hash(exe))
+const installedAt = fs.statSync(target).mtimeMs
+fs.writeFileSync(activation, JSON.stringify({ root, bridge: hash(bridge), host: '0'.repeat(64) }))
+await launch(() => JSON.parse(fs.readFileSync(activation, 'utf8')).host === approved.host)
+assert.deepEqual(JSON.parse(fs.readFileSync(activation, 'utf8')), approved)
+assert.equal(fs.statSync(target).mtimeMs, installedAt)
+verify(false)
+console.log('PASS stale worker and missing desktop fingerprints repaired without replacing the resolver')
 runBridge('restore')
 assert.equal(hash(target), hash(signed))
 assert.equal(prefs().auto, false)

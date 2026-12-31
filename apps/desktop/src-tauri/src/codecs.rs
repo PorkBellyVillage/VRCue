@@ -124,8 +124,9 @@ impl Decoders {
         self.report.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn startup(&self) {
-        let automatic = self.lock().automatic;
+    pub fn startup(&self, playback: bool) {
+        // A player request may start the tray, but never a Store install.
+        let automatic = !playback && self.lock().automatic;
         // Leave time to cancel from Diagnostics before the first Store request.
         self.start(automatic, Duration::from_secs(10));
     }

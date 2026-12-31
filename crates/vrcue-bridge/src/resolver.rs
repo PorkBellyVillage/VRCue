@@ -180,9 +180,7 @@ fn call(game: &Game, binding: &Binding, request: &Request) -> Reply {
     else {
         return Reply::Original;
     };
-    let wake = local
-        && public_http(&request.input)
-            .is_some_and(|u| u.host_str().is_some_and(|h| request.access.allows(h)));
+    let wake = request.can_wake();
     let answer = runtime.block_on(async {
         tokio::time::timeout(wait, async {
             let client = playback_pipe(game, binding, wake).await?;
@@ -323,7 +321,7 @@ mod tests {
                 raw,
             ])
             .unwrap();
-            assert!(r.access.permits_local());
+            assert!(r.can_wake());
             assert_eq!(r.input, raw);
         }
         let r = get(&[
@@ -336,6 +334,15 @@ mod tests {
         ])
         .unwrap();
         assert!(r.access.allows("cdn.example.org") && !r.access.permits_local());
+        assert!(!r.can_wake());
+        let denied = get(&[
+            "-g",
+            "https://cdn.example.org/a",
+            "--exp-allow",
+            "127.0.0.1",
+        ])
+        .unwrap();
+        assert!(denied.access.permits_local() && !denied.can_wake());
     }
     #[test]
     fn never_reinterpret_other_cli_operations() {

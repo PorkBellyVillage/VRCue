@@ -7,7 +7,8 @@ use std::{
 use vrcue_bridge::{install::Game, integration};
 use vrcue_runtime::{Client, Op};
 
-const PIN: Option<&str> = option_env!("VRCUE_BRIDGE_PIN");
+const BRIDGE_PIN: Option<&str> = option_env!("VRCUE_BRIDGE_PIN");
+const HOST_PIN: Option<&str> = option_env!("VRCUE_HOST_PIN");
 static STATE: Mutex<&'static str> = Mutex::new("checking");
 
 pub fn state() -> &'static str {
@@ -60,7 +61,7 @@ pub async fn maintain(client: &Client) {
         let root = client.paths.root.clone();
         let event = tokio::task::spawn_blocking(move || {
             let game = Game::current()?;
-            integration::reconcile(&game, &root, inspect, PIN)
+            integration::reconcile(&game, &root, inspect, BRIDGE_PIN.zip(HOST_PIN))
         })
         .await;
         let event = match event {

@@ -1,6 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! One owner of SQLite, transfers and playback leases per portable install.
-//! A verified resolver can start the worker without a desktop or WebView.
+//! Playback starts the worker first. Tray startup never blocks the player.
 mod dispatch;
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -36,12 +36,40 @@ fn desktop(pid: u32, root: &Path) -> bool {
 struct Service {
     core: Arc<Core>,
     owner: AtomicU32,
-    detached_request: parking_lot::Mutex<Option<Instant>>,
+    detached: parking_lot::Mutex<Detached>,
     limit: Semaphore,
+}
+#[derive(Default)]
+struct Detached {
+    request: Option<Instant>,
+    tray_attempt: Option<Instant>,
 }
 impl Service {
     fn present(&self) -> bool {
         desktop(self.owner.load(Ordering::Acquire), &self.core.paths.root)
+    }
+    fn wake_tray(&self, game: Game) {
+        let mut detached = self.detached.lock();
+        if self.present() {
+            return;
+        }
+        let now = Instant::now();
+        detached.request = Some(now);
+        // Coalesce simultaneous cold requests. Attach clears the cooldown so
+        // the next playback can also recover a desktop that has since exited.
+        if detached
+            .tray_attempt
+            .is_some_and(|at| at.elapsed() < Duration::from_secs(5))
+        {
+            return;
+        }
+        detached.tray_attempt = Some(now);
+        let core = self.core.clone();
+        tokio::task::spawn_blocking(move || {
+            if game.start_tray(&core.paths.root).is_err() {
+                core.logs.warn("resolver", event::tray_start_failed());
+            }
+        });
     }
     async fn manager(&self, mut pipe: NamedPipeServer) -> Result<()> {
         let pid = pipe::client_id(&pipe)?;
@@ -53,7 +81,7 @@ impl Service {
                 "Already attached"
             );
             self.owner.store(pid, Ordering::Release);
-            *self.detached_request.lock() = None;
+            *self.detached.lock() = Detached::default();
         }
         ensure!(
             pid == self.owner.load(Ordering::Acquire),
@@ -108,7 +136,8 @@ impl Service {
     }
     async fn player(&self, mut pipe: NamedPipeServer) -> Result<()> {
         let path = pipe::image(pipe::client_id(&pipe)?)?;
-        Game::current()?.authenticate_player(&path, &self.core.paths.root)?;
+        let game = Game::current()?;
+        game.authenticate_player(&path, &self.core.paths.root)?;
         let request: protocol::Request = pipe::receive(&mut pipe, protocol::LIMIT).await?;
         if let Some(url) = protocol::public_http(&request.input)
             && let Some(domain) = url.host_str()
@@ -124,8 +153,8 @@ impl Service {
         } else if request.input == protocol::CHECK {
             Reply::Ready
         } else {
-            if !self.present() && request.access.permits_local() {
-                *self.detached_request.lock() = Some(Instant::now());
+            if !self.present() && request.can_wake() {
+                self.wake_tray(game);
             }
             timeout(Duration::from_secs(10), self.core.prepare_vrchat(request))
                 .await
@@ -237,7 +266,10 @@ async fn main() -> Result<()> {
     let service = Arc::new(Service {
         core: core.clone(),
         owner: AtomicU32::new(owner),
-        detached_request: parking_lot::Mutex::new((owner == 0).then(Instant::now)),
+        detached: parking_lot::Mutex::new(Detached {
+            request: (owner == 0).then(Instant::now),
+            ..Default::default()
+        }),
         limit: Semaphore::new(64),
     });
     let mut check = tokio::time::interval(Duration::from_millis(750));
@@ -262,7 +294,7 @@ async fn main() -> Result<()> {
                 if !service.present() && service.limit.available_permits() == 64 {
                     // Allow time for the first range request, even before a
                     // game session exists. Keep extraction alive during play.
-                    let recent = service.detached_request.lock()
+                    let recent = service.detached.lock().request
                         .is_some_and(|at| at.elapsed() < Duration::from_secs(15));
                     if !recent && !core.has_playback(|| Game::blocker() == Some("game")) {
                         break;
