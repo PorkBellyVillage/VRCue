@@ -89,7 +89,8 @@ impl Default for Catalog {
             c.groups.push(Group {
                 key: key.into(),
                 name: g["label"].as_str().unwrap().into(),
-                download: None,
+                download: serde_json::from_value(g["download"].clone())
+                    .expect("built-in download limits"),
                 policy: g["retention"]["hours"].as_i64().unwrap_or(0) as i32,
             });
             for h in g["hosts"].as_array().unwrap() {
@@ -103,10 +104,22 @@ impl Catalog {
     /// Apply each new default once. Future launches must respect user edits,
     /// including moving a built-in domain back to Pending or deleting its group.
     pub(crate) fn upgrade(&mut self) -> Result<bool> {
-        if self.version >= 2 {
+        if self.version >= 3 {
             return Ok(false);
         }
         let defaults = Self::default();
+        if self.version < 2 {
+            self.add_dudufit(&defaults)?;
+        }
+        if let Some(group) = self.groups.iter_mut().find(|g| g.key == "pypy")
+            && group.download.is_none()
+        {
+            group.download = defaults.group("pypy")?.download;
+        }
+        self.version = 3;
+        Ok(true)
+    }
+    fn add_dudufit(&mut self, defaults: &Self) -> Result<()> {
         let group = defaults.group("dudufit")?;
         let key = if let Some(old) = self
             .groups
@@ -133,8 +146,7 @@ impl Catalog {
                 self.assign(&d.host, &key)?;
             }
         }
-        self.version = 2;
-        Ok(true)
+        Ok(())
     }
     pub fn group(&self, key: &str) -> Result<&Group> {
         self.groups
@@ -280,13 +292,63 @@ mod tests {
     use super::*;
 
     #[test]
-    fn legacy_groups_inherit_global_download_settings() -> Result<()> {
+    fn pypy_default_is_applied_once_and_can_be_reset() -> Result<()> {
+        let preset = Some(DownloadLimits {
+            jobs: 3,
+            threads: 4,
+        });
+        let fresh = Catalog::default();
+        assert_eq!(fresh.group("pypy")?.download, preset);
+        assert!(
+            fresh
+                .groups
+                .iter()
+                .filter(|g| g.key != "pypy")
+                .all(|g| g.download.is_none())
+        );
         let mut old = serde_json::to_value(Catalog::default())?;
+        old["version"] = 2.into();
         for group in old["groups"].as_array_mut().unwrap() {
             group.as_object_mut().unwrap().remove("download");
         }
-        let catalog: Catalog = serde_json::from_value(old)?;
-        assert!(catalog.groups.iter().all(|g| g.download.is_none()));
+        let mut catalog: Catalog = serde_json::from_value(old)?;
+        assert!(catalog.upgrade()?);
+        assert_eq!(catalog.group("pypy")?.download, preset);
+        catalog.edit(&GroupChange {
+            action: "download".into(),
+            key: "pypy".into(),
+            download: None,
+            ..Default::default()
+        })?;
+        let mut reopened: Catalog = serde_json::from_value(serde_json::to_value(catalog)?)?;
+        assert!(!reopened.upgrade()?);
+        assert!(reopened.groups.iter().all(|g| g.download.is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn pypy_upgrade_preserves_custom_limits_and_deleted_groups() -> Result<()> {
+        let mut catalog = Catalog {
+            version: 2,
+            ..Catalog::default()
+        };
+        let custom = Some(DownloadLimits {
+            jobs: 1,
+            threads: 2,
+        });
+        catalog.edit(&GroupChange {
+            action: "download".into(),
+            key: "pypy".into(),
+            download: custom,
+            ..Default::default()
+        })?;
+        assert!(catalog.upgrade()?);
+        assert_eq!(catalog.group("pypy")?.download, custom);
+        catalog.version = 2;
+        catalog.groups.retain(|g| g.key != "pypy");
+        catalog.domains.retain(|_, d| d.group != "pypy");
+        assert!(catalog.upgrade()?);
+        assert!(catalog.group("pypy").is_err());
         Ok(())
     }
 

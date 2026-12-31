@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "match": "original_request_host",
   "order": [
     "exact_host",
@@ -25,6 +25,10 @@
     {
       "key": "pypy",
       "label": "PyPyDance",
+      "download": {
+        "jobs": 3,
+        "threads": 4
+      },
       "hosts": [
         "api.pypy.dance",
         "jd.pypy.moe"

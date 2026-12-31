@@ -170,6 +170,25 @@ mod tests {
     }
 
     #[test]
+    fn pypy_defaults_stay_independent_when_global_limits_increase() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let c = Core::open(Layout::at(root.path())?)?;
+        let mut prefs = c.preferences();
+        prefs.jobs = 6;
+        prefs.threads = 12;
+        c.configure(prefs)?;
+        for n in 1..=4 {
+            let id = c.add(&format!("https://api.pypy.dance/video?id={n}"), "", None)?;
+            assert_eq!(c.store.lock().range_limit(&id)?, 4);
+            assert_eq!(c.reserve_next().is_some(), n <= 3);
+        }
+        let other = c.add("https://api.udon.dance/video?id=5", "", None)?;
+        assert_eq!(c.reserve_next().unwrap().0, other);
+        assert_eq!(c.store.lock().range_limit(&other)?, 12);
+        Ok(())
+    }
+
+    #[test]
     fn group_slots_span_hosts_and_do_not_block_other_groups() -> Result<()> {
         let root = tempfile::tempdir()?;
         let c = Core::open(Layout::at(root.path())?)?;
