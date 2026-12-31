@@ -92,6 +92,88 @@ async function checkPlaybackReplacement(page) {
   console.log('PASS confirmed replacements restore preview time and preserve play/pause on one URL')
 }
 
+async function checkDiagnostics(page, click) {
+  const change = (patch) => page.evaluate((patch) => window.setDiagnostics(patch), patch)
+  const badge = page.locator('.service .badge')
+  const modal = page.getByRole('dialog', { name: /必需检查未通过/ })
+  const level = (value) => page.locator('.health[data-level="' + value + '"]').waitFor()
+  await page.goto('https://vrcue.test/?health')
+  await modal.waitFor()
+  assert.match(await modal.innerText(), /H.264/)
+  assert.match(await modal.innerText(), /HEVC/)
+  assert.match(await modal.innerText(), /hosts/)
+  await click('稍后处理')
+  await modal.waitFor({ state: 'detached' })
+  await page.reload()
+  await page.locator('.badge.problem').waitFor()
+  await page.waitForTimeout(2300)
+  assert.equal(await modal.count(), 0)
+  await click('缓存文件')
+  await page.locator('.entry').first().waitFor()
+  await change({ aac: 'missing' })
+  await modal.waitFor()
+  await click('去修复')
+  await level('repair')
+  await page.getByText('3 项必需检查未通过，另有 1 项格式提醒').first().waitFor()
+  const required = page.locator('main dd.error')
+  assert.equal(await required.count(), 3)
+  const colors = await required.evaluateAll((items) => items.map((node) => getComputedStyle(node).color))
+  assert.equal(new Set(colors).size, 1)
+  await page.locator('.guide article').filter({ hasText: 'hosts' }).locator('button').click()
+  await page.locator('button:focus').filter({ hasText: '应用并检查' }).waitFor()
+  await page.locator('.guide article').filter({ hasText: 'H.264' }).locator('button').click()
+  assert.deepEqual(await page.evaluate(() => window.calls.find(([op]) => op === 'codec_help')[1]), {
+    codec: 'h264',
+  })
+  await change({ hosts: 'local', h264: 'ready', aac: 'ready' })
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+  await level('limited')
+  assert(await page.evaluate(() => window.calls.some(([op]) => op === 'codec_action')))
+  assert.match(await badge.innerText(), /格式受限/)
+  await change({ hevc: 'ready', blocker: 'game' })
+  await level('ready')
+  await page.getByText('运行中 · 已接入').waitFor()
+  assert.equal(await page.locator('main .columns dd.good').count(), 6)
+  await click('缓存概览')
+  await change({ readOnly: false })
+  await page.locator('.badge.problem').waitFor()
+  await page.waitForTimeout(2200)
+  assert.equal(await modal.count(), 0)
+  await change({ blocker: null })
+  await modal.waitFor()
+  await click('去修复')
+  await level('repair')
+  await change({ readOnly: true, routeError: true })
+  await page.getByText('下载线路检查失败').waitFor()
+  await page.locator('.guide button').first().click()
+  await page.locator('button:focus').filter({ hasText: '检查代理' }).waitFor()
+  await badge.click()
+  await change({ routeError: false, hevc: 'unknown' })
+  await level('limited')
+  await change({ hevc: 'ready', running: true })
+  await level('checking')
+  await change({ running: false })
+  await level('ready')
+  await change({ readError: true })
+  await level('repair')
+  await change({ readError: false })
+  await level('ready')
+  assert.equal(
+    await page.evaluate(() =>
+      window.calls.some(
+        ([op, args]) =>
+          op === 'bridge_change' ||
+          op === 'configure' ||
+          (op === 'codec_action' && args.action !== 'check'),
+      ),
+    ),
+    false,
+  )
+  console.log(
+    'PASS diagnostic alerts, deduplication, game focus, guided repairs and recovery without changing playback settings',
+  )
+}
+
 const browser = await chromium.launch({ channel: 'msedge', headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1250, height: 780 } })
@@ -116,7 +198,8 @@ try {
     const counts = [0, 0, 0, 3]
     const summary = {
       systemLanguage: location.search === '?en' ? 'en' : 'zh-CN',
-      welcome: true,
+      welcome: location.search !== '?health',
+      root: 'fixture',
       prefs: {
         quotaGb: 100,
         theme: 'light',
@@ -155,6 +238,16 @@ try {
       uptime: 1,
     }
     const audit = { verified: true, state: 'active', readOnly: true }
+    const checks = {
+      hosts: location.search === '?conflict' ? 'conflict' : 'local',
+      blocker: location.search === '?game' ? 'game' : null,
+      readOnly: true,
+      ...(location.search === '?health' && { hosts: 'missing', hevc: 'missing', h264: 'missing' }),
+    }
+    window.setDiagnostics = (patch) => {
+      Object.assign(checks, patch)
+      summary.bridgeStamp += 'x'
+    }
     let items = ['a', 'b', 'c', 'd'].map((id, i) => ({
       id,
       title: id + '.mp4',
@@ -209,24 +302,38 @@ try {
             summary.welcome = false
             if (args.direct !== null) network = args.direct
             return
+          case 'codec_help':
+            return
+          case 'codec_action':
           case 'codec_status':
-            return { automatic: true, running: false, cancelling: false, items: [] }
+            if (checks.readError) throw Error('No decoder report')
+            return {
+              automatic: true,
+              running: !!checks.running,
+              cancelling: false,
+              items: ['vp9', 'av1', 'hevc', 'ac3', 'mpeg2', 'vorbis', 'h264', 'aac'].map((codec) => ({
+                codec,
+                status: checks.running ? 'checking' : checks[codec] || 'ready',
+              })),
+            }
           case 'bridge_change':
           case 'bridge_status':
             return audit
           case 'connection_report':
             return {
-              audit,
-              hosts: location.search === '?conflict' ? 'conflict' : 'missing',
+              audit: { ...audit, readOnly: checks.readOnly },
+              hosts: checks.hosts,
+              aliasDirect: true,
               auto: true,
               network,
-              blocker: location.search === '?game' ? 'game' : null,
+              blocker: checks.blocker,
               direct: true,
             }
           case 'route_info':
+            if (checks.routeError) throw Error('Route unavailable')
             return { via: null }
           case 'bridge_blocker':
-            return null
+            return checks.blocker
           case 'log_page':
             return { rows: [] }
           case 'sources':
@@ -418,6 +525,7 @@ try {
   console.log(
     'PASS startup prompt, manual check, private repository, update settings, cancellation and reopen',
   )
+  await checkDiagnostics(page, click)
   assert.deepEqual(errors, [])
   console.log('PASS welcome, connection routing, domain details, invalid scan, deletion and busy items')
 } finally {

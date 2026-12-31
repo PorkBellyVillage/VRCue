@@ -24,7 +24,12 @@ function installDemo({ language, version }) {
     ['yt', 'YouTube', 168],
     ['worlds', title('世界巡游', 'World tours'), 720],
     ['live', title('现场演出', 'Live sets'), 0],
-  ].map(([key, name, policy]) => ({ key, name, policy }))
+  ].map(([key, name, policy]) => ({
+    key,
+    name,
+    policy,
+    download: key === 'pypy' ? { jobs: 3, threads: 4 } : null,
+  }))
   const domains = []
   // Keep the overview totals and the source breakdown in sync, including partial files.
   function domain(group, host, counts, mb) {

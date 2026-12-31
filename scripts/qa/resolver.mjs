@@ -64,7 +64,15 @@ function step(commands) {
     '$byName=[Windows.Automation.AutomationElement]::NameProperty',
     'function Get-TestControl([string]$name,[bool]$button=$false) {',
     '  $condition=[Windows.Automation.PropertyCondition]::new($byName,$name)',
+    // The disposable profile skips direct playback and may lack Store codecs.
+    // All three labels below require an active, verified connection.
+    "  if($name -eq 'Linked status'){",
+    "    $labels=[Windows.Automation.Condition[]]@('Cache linked','Linked · Needs attention','Limited formats' | ForEach-Object {[Windows.Automation.PropertyCondition]::new($byName,$_)})",
+    '    $condition=[Windows.Automation.OrCondition]::new($labels)',
+    '  }',
     '  for($tick=0;$tick -lt 50;$tick++){',
+    "    $later=$window.FindFirst($scope,[Windows.Automation.PropertyCondition]::new($byName,'Remind me later'))",
+    '    if($later -and $later.Current.IsEnabled){$later.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke();Start-Sleep -Milliseconds 250}',
     '    $matchesUI=$window.FindAll($scope,$condition)',
     '    for($i=$matchesUI.Count-1;$i -ge 0;$i--){',
     '      $candidate=$matchesUI.Item($i)',
@@ -163,7 +171,7 @@ try {
     ])
   } else {
     for (let i = 0; i < 100 && hash(target) !== hash(bridge); i++) await delay(200)
-    step(["$null=Get-TestControl 'VRChat connected'", "$null=Get-TestControl 'Cache linked'"])
+    step(["$null=Get-TestControl 'VRChat connected'", "$null=Get-TestControl 'Linked status'"])
     console.log('PASS first detection of a signed original connects automatically')
   }
   assert.equal(hash(target), hash(bridge))
@@ -201,7 +209,7 @@ try {
   }
   for (let n = 0; n < 100 && hash(target) !== hash(bridge); n++) await delay(200)
   assert.equal(hash(target), hash(bridge), 'Expected automatic repair after a verified update')
-  step(["$null=Get-TestControl 'VRChat connected'", "$null=Get-TestControl 'Cache linked'"])
+  step(["$null=Get-TestControl 'VRChat connected'", "$null=Get-TestControl 'Linked status'"])
   protectedBridge()
   console.log('PASS authorized automatic reconnection after a signed game update')
   for (const [label, expected] of [
@@ -258,7 +266,7 @@ try {
   // Settings to finish its own connection check before clicking Restore.
   step([
     "$null=Get-TestControl 'VRChat connected'",
-    "$null=Get-TestControl 'Cache linked'",
+    "$null=Get-TestControl 'Linked status'",
     'Start-Sleep -Milliseconds 500',
     "Invoke-TestButton 'Restore original'",
     "$null=Get-TestControl 'Cancel'",

@@ -3,6 +3,8 @@
   import { indicator } from './lib/motion'
   import { onMount, untrack } from 'svelte'
   import { resolver, inspectResolver } from './lib/resolver.svelte'
+  import { health, monitorDiagnostics, updateCodecs } from './lib/diagnostics.svelte'
+  import DiagnosticAlert from './features/settings/DiagnosticAlert.svelte'
   import {
     Activity,
     Archive,
@@ -80,24 +82,38 @@
       updates.open = true
     }
   })
-  const bridgeStamp = $derived(summary?.bridgeStamp)
+  // Snapshot polling replaces the whole object. Run the expensive checks only
+  // when inputs to the saved route or the native bridge actually change.
+  const diagnosticKey = $derived.by(() => {
+    if (!summary) return
+    const p = summary.prefs
+    return JSON.stringify([
+      summary.bridgeStamp,
+      summary.port,
+      summary.welcome,
+      p.proxy,
+      p.host,
+      p.port,
+      p.protocol,
+    ])
+  })
   $effect(() => {
-    if (bridgeStamp !== undefined)
+    if (diagnosticKey !== undefined)
       untrack(() => {
         void inspectResolver()
+        void updateCodecs()
       })
   })
+  onMount(monitorDiagnostics)
+  const level = $derived(health.result.level)
   const connected = $derived(resolver.info?.state === 'active' && resolver.info.verified)
   const original = $derived(resolver.info?.state === 'original')
-  const attention = $derived(
-    !!resolver.info && !connected && !original && resolver.info.state !== 'missing',
-  )
   let announced = ''
   $effect(() => {
     const code = summary?.maintenance
-    if (code && code !== announced) {
+    if (code && code !== announced && !health.checking) {
       announced = code
-      if (code === 'connected' || code === 'upgraded')
+      if (level === 'ready' && (code === 'connected' || code === 'upgraded'))
         untrack(() => {
           if (!ui.notice) toast(t(code === 'connected' ? 'bridge.autoReady' : 'bridge.autoUpgrade'))
         })
@@ -107,16 +123,16 @@
     if (!summary?.port)
       return [summary ? t('service.down') : t('service.loading'), t('service.unavailable')]
     if (summary.maintenance === 'checking') return [t('service.auto'), t('service.autoHint')]
-    if (connected) return [t('service.linked'), t('bridge.offline')]
+    if (health.checking) return [t('health.checking'), t('diagnosis.wait')]
+    if (level === 'ready') return [t('service.linked'), t('health.passed')]
+    if (level === 'limited') return [t('health.limited'), health.summary]
+    if (connected) return [t('health.linkedIssue'), health.summary]
     if (resolver.info?.state === 'disconnected')
       return [t('service.original'), t('bridge.connectionHint')]
     if (summary.maintenance === 'waiting') return [t('service.waiting'), t('diagnosis.waitAuto')]
     if (resolver.info?.state === 'missing') return [t('service.missing'), t('bridge.firstRun')]
-    if (attention) return [t('service.review'), t('bridge.changed')]
-    if (original) return [t('service.original'), t('bridge.ready')]
-    return summary.observed
-      ? [t('service.video'), t('service.detected')]
-      : [t('service.ready'), t('service.available')]
+    if (original) return [t('service.original'), health.summary]
+    return [t('service.review'), health.summary]
   })
   let systemDark = $state(matchMedia('(prefers-color-scheme: dark)').matches)
   let notice: HTMLDivElement
@@ -208,10 +224,10 @@
     <div class="service">
       <button
         class="badge"
-        onclick={() => navigate('diagnostics')}
-        class:ready={summary?.port && connected}
-        class:original={summary?.port && original}
-        class:attention={summary?.port && attention}
+        onclick={() => go('diagnostics')}
+        class:ready={level === 'ready'}
+        class:attention={level === 'limited'}
+        class:problem={level === 'repair'}
         title={service[1]}>{service[0]}</button
       >
       <AlertCenter />
@@ -274,6 +290,7 @@
     </button>
   </footer>
 {/if}
+<DiagnosticAlert />
 {#if summary?.welcome}<Welcome s={summary} />{/if}
 {#if updates.open && summary?.update?.package}
   <UpdateDialog status={summary.update} release={summary.update.package} current={summary.version} />
@@ -394,13 +411,6 @@
     border-radius: 50%;
     background: var(--part);
   }
-  .service .original {
-    color: var(--original);
-  }
-  .service .original:before {
-    background: transparent;
-    box-shadow: 0 0 0 2px var(--hold);
-  }
   .service .ready {
     color: var(--connected);
   }
@@ -409,6 +419,13 @@
   }
   .service .attention:before {
     background: var(--old);
+  }
+  .service .problem {
+    color: var(--danger);
+  }
+  .service .problem:before {
+    background: var(--danger);
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--danger) 12%, transparent);
   }
   .service .ready:before {
     background: var(--ok);

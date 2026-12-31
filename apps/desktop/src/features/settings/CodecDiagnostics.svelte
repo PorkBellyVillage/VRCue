@@ -1,30 +1,19 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
   import { Check, CircuitBoard, Download, ExternalLink, RefreshCw, X } from '@lucide/svelte'
   import Toggle from '../../components/Toggle.svelte'
   import { t, type MessageKey } from '../../i18n/index.svelte'
-  import { api } from '../../lib/api'
-  import type { Codec, CodecAction, CodecItem, CodecReport } from '../../lib/types'
+  import { codecNames as names, requiredCodec } from '../../lib/diagnostics'
+  import { decoders, codecHelp as help, updateCodecs as update } from '../../lib/diagnostics.svelte'
+  import type { CodecItem } from '../../lib/types'
 
-  const names: Record<Codec, string> = {
-    vp9: 'VP9',
-    av1: 'AV1',
-    hevc: 'H.265 / HEVC',
-    ac3: 'AC-3 / Dolby Digital',
-    mpeg2: 'MPEG-2',
-    vorbis: 'Ogg Vorbis',
-    h264: 'H.264 / AVC',
-    aac: 'AAC',
-  }
-  let report = $state<CodecReport>()
-  let pending = $state(false)
-  let error = $state<MessageKey>()
+  const report = $derived(decoders.report)
+  const pending = $derived(decoders.pending)
+  const error = $derived(decoders.error)
   const items = $derived(report?.items ?? [])
   const ready = $derived(items.filter((i) => i.status === 'ready').length)
   const canInstall = $derived(items.some((i) => i.free && showHelp(i)))
   const current = $derived(items.find((i) => i.status === 'installing'))
   const queued = $derived(items.some((i) => i.status === 'queued'))
-  let request = 0
 
   function showHelp(item: CodecItem) {
     return ['missing', 'failed', 'timeout', 'noWinget', 'unverified', 'cancelled'].includes(item.status)
@@ -37,39 +26,6 @@
     }
     return `codecs.${item.status}`
   }
-  async function help(codec: Codec) {
-    error = undefined
-    try {
-      await api.codecHelp(codec)
-    } catch {
-      error = 'codecs.openFailed'
-    }
-  }
-  async function update(action?: CodecAction) {
-    if (pending) return
-    const id = ++request
-    if (action) pending = true
-    try {
-      const next = await (action ? api.codecAction(action) : api.codecStatus())
-      if (id !== request) return
-      report = next
-      if (action || error === 'codecs.readFailed') error = undefined
-    } catch {
-      if (id === request) error = action ? 'codecs.actionFailed' : 'codecs.readFailed'
-    } finally {
-      if (action) pending = false
-    }
-  }
-  export function recheck() {
-    if (!report?.running) void update('check')
-  }
-  onMount(() => {
-    void update()
-    const timer = setInterval(() => {
-      if (!document.hidden && report?.running) void update()
-    }, 500)
-    return () => clearInterval(timer)
-  })
 </script>
 
 <section aria-label={t('codecs.title')}>
@@ -90,7 +46,7 @@
           <X />{t(report.cancelling ? 'codecs.stopping' : 'codecs.cancel')}
         </button>
       {:else}
-        <button class="link" disabled={pending} onclick={recheck}>
+        <button class="link" disabled={pending} onclick={() => update('check')}>
           <RefreshCw />{t('codecs.check')}
         </button>
         {#if canInstall}
@@ -112,15 +68,20 @@
       {/if}
     </div>
   </div>
-  <p class="sub">{t('codecs.hint')}</p>
+  <p class="sub"><strong>{t('health.requiredCodecs')}</strong> {t('codecs.hint')}</p>
   {#if error}<p class="error" role="alert">{t(error)}</p>{/if}
   {#if report}
     <dl>
       {#each items as item (item.codec)}
         {@const link = showHelp(item)}
+        {@const problem = link || item.status === 'unknown'}
         <div class="spread">
           <dt>{names[item.codec]}</dt>
-          <dd class:good={item.status === 'ready'} class:attention={item.status === 'unknown'}>
+          <dd
+            class:good={item.status === 'ready'}
+            class:attention={problem && !requiredCodec(item.codec)}
+            class:error={problem && requiredCodec(item.codec)}
+          >
             {#if link}
               <button
                 class="link"
@@ -202,6 +163,12 @@
   }
   .good {
     color: var(--connected);
+  }
+  dd.error {
+    color: var(--danger);
+  }
+  dd button.link:not(:hover) {
+    color: inherit;
   }
   .attention {
     color: var(--attention);

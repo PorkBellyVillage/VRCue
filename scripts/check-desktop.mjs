@@ -209,6 +209,12 @@ async function connectWindow() {
     if (['warning', 'error'].includes(m.type())) console.log(m.type(), m.text().slice(0, 210))
   })
   page.setDefaultTimeout(7500)
+  // This fixture intentionally disables integration. Dismiss only its
+  // diagnostic reminder, leaving update and confirmation dialogs under test.
+  const reminder = page.getByRole('dialog', { name: /必需检查未通过|required checks? failed/ })
+  await page.addLocatorHandler(reminder, () =>
+    reminder.getByRole('button', { name: /稍后处理|Remind me later/ }).click(),
+  )
   await page.waitForSelector('.summary')
 }
 try {

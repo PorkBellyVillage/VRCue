@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { onMount } from 'svelte'
   import { t } from '../../i18n/index.svelte'
   import { indicator } from '../../lib/motion'
   import { Download, Network, Radio } from '@lucide/svelte'
   import { options } from '../../lib/format'
   import YouTubeLogin from './YouTubeLogin.svelte'
-  import { handle, go } from '../../lib/state.svelte'
+  import { handle, go, ui } from '../../lib/state.svelte'
   import Select from '../../components/Select.svelte'
   import type { Preferences, Snapshot } from '../../lib/types'
   import { api } from '../../lib/api'
@@ -12,6 +13,13 @@
   import ResolverSettings from './ResolverSettings.svelte'
   import Stepper from '../../components/Stepper.svelte'
   let { s, draft = $bindable() }: { s: Snapshot; draft: Preferences } = $props()
+  let portInput: HTMLInputElement
+  let proxyCheck: HTMLButtonElement
+  onMount(() => {
+    const target = ui.filter === 'proxy' ? proxyCheck : ui.filter === 'port' ? portInput : null
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView({ block: 'center' })
+  })
   let checkId = 0
   let route = $state<string | null | undefined>(),
     checking = $state(false)
@@ -128,7 +136,7 @@
       >{route === undefined
         ? t('proxy.testHint')
         : t('proxy.result', { via: route ?? t('proxy.direct') })}</span
-    ><button type="button" class="link" disabled={checking} onclick={test}
+    ><button bind:this={proxyCheck} type="button" class="link" disabled={checking} onclick={test}
       >{checking ? t('proxy.checking') : t('proxy.check')}</button
     >
   </div>
@@ -147,6 +155,7 @@
       >
     </div>
     <input
+      bind:this={portInput}
       class="port"
       aria-label={t('vr.port')}
       type="number"

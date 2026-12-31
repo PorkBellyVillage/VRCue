@@ -10,9 +10,13 @@ Getting started
 
 Group download limits
 
-Select a group in Sources and choose Edit limits to allow 1–8 simultaneous downloads and 1–32 threads per video. If PyPyDance rejects requests, try one download at a time with 1–2 threads per video. Choose Use global defaults to remove the override.
+PyPyDance defaults to three simultaneous downloads with four threads per video, independent of global settings. Upgrades preserve existing custom limits. In Sources, choose Edit limits to allow 1–8 simultaneous downloads and 1–32 threads per video. If a source rejects requests, try one download at a time with 1–2 threads per video. Choose Use global defaults to remove the override.
 
 Groups without an override follow Settings → Downloads. All groups share the global download slots and up to 32 range connections. Playback takes priority. The actual thread count depends on the server's support for range requests.
+
+Connection diagnostics
+
+Select the status in the header to review issues and suggested fixes. It turns green when all six connection checks and eight decoders pass. Connection issues and problems with H.264 or AAC trigger a repair reminder. Other decoder issues alone show an amber warning. Reminders do not pop up during a game or change how playback, caching or downloads work. Select Run checks to verify a fix.
 
 Playback decoders
 
@@ -56,7 +60,7 @@ To update the original, close the game. Choose Connection diagnostics → Update
 
 New PyPyDance, WannaDance and DuDuFit videos are kept by default. YouTube videos default to seven days. Existing files retain their previous expiry. Preloading requires a queue entry in the room log before playback.
 
-After you connect, requests that allow local playback can start VRCueHost.exe without opening a window. Opening VRCue later attaches to the same worker. Quitting the tray pauses maintenance. Playback can still start the service until you restore the original. When the game and transfers finish, the detached worker releases its port after a short grace period. If the installation is missing, changed or unavailable, the bridge falls back to the verified original.
+After you connect, requests that allow local playback start the cache service and tray without opening a window or installing decoders. Click the VRCue icon in the Windows notification area to open the main window. Quitting the tray lets current transfers finish. The next eligible playback request starts the tray again. Restore the original resolver to stop automatic launches. If the service is missing, changed or unavailable, the bridge falls back to the verified original.
 
 To clear read-only protection and restore the writable original, close VRChat and other cache tools and choose Restore in the VRChat section of Settings. If the desktop cannot open, run these commands from the portable folder in PowerShell.
 

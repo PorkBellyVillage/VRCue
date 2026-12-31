@@ -2,6 +2,7 @@
   import { onMount } from 'svelte'
   import { RefreshCw, ShieldCheck, ShieldAlert, Shield, Radio } from '@lucide/svelte'
   import { t } from '../../i18n/index.svelte'
+  import { health } from '../../lib/diagnostics.svelte'
   import {
     resolver,
     inspectResolver as check,
@@ -18,36 +19,17 @@
   const repair = $derived(info?.state === 'repair')
   const label = $derived(repair ? t('bridge.update') : t('bridge.install'))
 
-  let blocker = $state<Awaited<ReturnType<typeof api.bridgeBlocker>> | undefined>(undefined)
-  let requestNo = 0
-  async function checkBusy() {
-    const n = ++requestNo
-    const now = await api.bridgeBlocker().catch(() => 'unavailable' as const)
-    if (n === requestNo) blocker = now
-    return now
-  }
+  const blocker = $derived(resolver.failed ? null : resolver.report?.blocker)
   onMount(() => {
-    void checkBusy()
-    const timer = setInterval(() => {
-      if (!document.hidden && !working) void checkBusy()
-    }, 2000)
-    let last = Date.now()
-    const refresh = () => {
-      void checkBusy()
-      if (working || Date.now() - last < 10000) return
-      last = Date.now()
-      void check()
-    }
-    void check()
-    window.addEventListener('focus', refresh)
-    return () => {
-      clearInterval(timer)
-      window.removeEventListener('focus', refresh)
-    }
+    if (!working) void check()
   })
 
   async function change(enable: boolean) {
-    if (await checkBusy()) return
+    // Refresh immediately before a change, even between global process polls.
+    if (await api.bridgeBlocker().catch(() => 'unavailable')) {
+      void check()
+      return
+    }
     if (enable) {
       go('diagnostics', '', 'connect')
       return
@@ -62,9 +44,10 @@
 <div class="resolver" aria-busy={working}>
   <div
     class="row heading"
-    class:verified={active}
+    class:verified={active && health.result.level === 'ready'}
     class:original={info?.state === 'original'}
-    class:warning={info && !active && info.state !== 'original'}
+    class:warning={info && info.state !== 'original' && health.result.level === 'limited'}
+    class:error={info && info.state !== 'original' && health.result.level === 'repair'}
   >
     {#if active}<Radio />{:else if info?.state === 'original'}<Shield
       />{:else if checked && !disconnected}<ShieldCheck />{:else}<ShieldAlert />{/if}
@@ -84,7 +67,7 @@
       {#if disconnected}
         {t('bridge.connectionHint')}
       {:else if active}
-        {t('bridge.offline')}
+        {health.result.level === 'ready' ? t('bridge.offline') : health.summary}
       {:else if checked}
         {info.state === 'legacy' ? t('bridge.migrate') : t('bridge.ready')}
       {:else}
@@ -92,7 +75,9 @@
       {/if}
     </small>
     {#if checked}
-      {#if blocker}<small class="blocker" role="status"
+      {#if blocker && (blocker !== 'game' || health.result.rows.game)}<small
+          class="blocker"
+          role="status"
           >{t(
             blocker === 'game'
               ? 'bridge.gameRunning'

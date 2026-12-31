@@ -1,7 +1,7 @@
 import { api } from './api'
-import { toast } from './state.svelte'
+import { toast, ui } from './state.svelte'
 import { t, type MessageKey } from '../i18n/index.svelte'
-import type { ResolverAudit, ResolverState } from './types'
+import type { ConnectionReport, ResolverAudit, ResolverState } from './types'
 
 export const stateLabels: Record<ResolverState, MessageKey> = {
   active: 'bridge.active',
@@ -15,10 +15,27 @@ export const stateLabels: Record<ResolverState, MessageKey> = {
 
 export const resolver = $state({
   info: null as ResolverAudit | null,
+  report: null as ConnectionReport | null,
+  failed: false,
   working: false,
+  routing: false,
+  via: undefined as string | null | undefined,
 })
 let checking: Promise<void> | null = null
 let refreshPending = false
+let routeRequest = 0
+
+// PAC discovery may be slow. It must never hold up a restore or bridge repair.
+async function inspectRoute() {
+  const prefs = ui.summary?.prefs
+  if (!prefs) return
+  const id = ++routeRequest
+  resolver.routing = true
+  const result = await api.route(prefs).catch(() => undefined)
+  if (id !== routeRequest) return
+  resolver.via = result?.via
+  resolver.routing = false
+}
 
 export function inspectResolver(): Promise<void> {
   if (checking) {
@@ -30,9 +47,13 @@ export function inspectResolver(): Promise<void> {
   if (resolver.working) return Promise.resolve()
   const previous = resolver.info
   resolver.working = true
+  void inspectRoute()
   checking = api
-    .bridgeStatus()
-    .then((info) => {
+    .connectionReport()
+    .then((report) => {
+      resolver.report = report
+      resolver.failed = false
+      const info = report.audit
       resolver.info = info
       if (info.state === 'disconnected' && previous?.state === 'active') {
         toast(t('bridge.connectionHint'), true)
@@ -40,8 +61,10 @@ export function inspectResolver(): Promise<void> {
         toast(t('bridge.changed'), true)
       }
     })
-    .catch(() => {
-      resolver.info = { state: 'unknown', verified: false, readOnly: false, version: null }
+    .catch(async () => {
+      resolver.failed = true
+      // The settings page can still offer Restore if the network report fails.
+      resolver.info = await api.bridgeStatus().catch(() => null)
     })
     .finally(() => {
       resolver.working = false
@@ -70,11 +93,10 @@ export async function changeResolver(enable: boolean | 'update', auto = false, n
     return true
   } catch (error) {
     resolverError(error)
-    resolver.working = false
-    await inspectResolver()
     return false
   } finally {
     resolver.working = false
+    await inspectResolver()
   }
 }
 

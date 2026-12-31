@@ -18,7 +18,7 @@ The screenshots use simulated videos, statistics and diagnostic results.
 
 - **Video resolution and downloads.** VRCue automatically handles supported videos passed through VRChat’s resolver. You can also add direct media URLs or YouTube links. Supported formats include common HTTP(S) media files, unencrypted HLS, and static DASH video on demand.
 - **Public queue preloading.** VRCue detects queued videos, removes duplicates, and starts downloading ahead of playback. If a world provides no queue data, caching starts with the first playback request.
-- **Group download limits.** Select a group in Sources and choose Edit limits to set simultaneous downloads and threads per video. If PyPyDance rejects requests, try one download at a time with 1–2 threads per video. Other groups keep their own settings.
+- **Group download limits.** PyPyDance defaults to its own limit of three simultaneous videos with four threads each. Other groups follow the global settings by default. Choose Sources → Edit limits to change or reset a group. All groups share the global download slots.
 - **Local HTTP streaming.** Start watching while the download is still in progress. In-game playback, seeking, and desktop previews share the same cache. Replays read from disk whenever possible.
 - **Automatic archiving by source.** VRCue files completed downloads by source. By default, new PyPyDance, WannaDance, and DuDuFit videos use persistent storage, while YouTube videos are kept for seven days.
 - **Video source management.** VRCue discovers new domains automatically. Create groups, move domains in bulk, and set individual rules to keep videos persistently, expire them after a set time, or log the source without caching.
@@ -44,7 +44,8 @@ You'll need Windows 10 or 11 (x64) and the WebView2 Runtime.
 1. Extract the entire portable package to a writable folder. Keep the `Tools` folder next to `VRCue.exe`.
 2. Run `VRCue.exe`. If VRChat or an older cache tool is running, leave VRCue in the tray. Once both close, VRCue verifies and backs up the original `yt-dlp.exe` and installs the bridge.
 3. Choose **Set up automatically**. This adds a local hosts entry and a Windows proxy exception and may require administrator approval. You can skip this step and configure it later in Diagnostics.
-4. Once connected, play a video as usual. Future requests that allow local playback start the cache service automatically without opening a window.
+4. Open **Connection diagnostics** and check that all six connection checks and eight decoders pass. If a connection check, H.264 or AAC fails, follow the repair steps in the warning. Missing other decoders limits support for those formats. Warnings never block playback, downloads or caching.
+5. Once connected, requests that allow local playback start the cache service and show the VRCue icon in the Windows notification area. Click the icon to open the main window.
 
 **Before first launch**, create an empty `Data/CodecAutoInstall.disabled` file in the application folder if you want to prevent VRCue from automatically installing missing free decoders and accepting the associated Store agreements.
 

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte'
+  import { onMount, untrack } from 'svelte'
   import {
     Cable,
     Download,
@@ -11,26 +11,41 @@
     Globe,
     Check,
     CircleAlert,
+    CircleCheck,
+    LoaderCircle,
+    TriangleAlert,
   } from '@lucide/svelte'
   import { t, type MessageKey } from '../../i18n/index.svelte'
-  import { api } from '../../lib/api'
-  import { resolver, changeResolver, stateLabels } from '../../lib/resolver.svelte'
-  import { confirm, ui } from '../../lib/state.svelte'
+  import {
+    health,
+    issueTitle,
+    recheck,
+    codecHelp,
+    updateCodecs,
+    decoders,
+  } from '../../lib/diagnostics.svelte'
+  import type { Issue } from '../../lib/diagnostics'
+  import { resolver, changeResolver, inspectResolver } from '../../lib/resolver.svelte'
+  import { confirm, go, toast, ui } from '../../lib/state.svelte'
   import Toggle from '../../components/Toggle.svelte'
   import CodecDiagnostics from './CodecDiagnostics.svelte'
-  import type { ConnectionReport, Snapshot } from '../../lib/types'
+  import type { Snapshot } from '../../lib/types'
   let { s }: { s: Snapshot } = $props()
-  let info = $state<ConnectionReport | null>(null)
-  let codecs: CodecDiagnostics
-  let checking = $state(false),
-    saving = $state(false),
-    error = $state(false)
+  const info = $derived(resolver.report)
+  const checking = $derived(resolver.working)
+  const error = $derived(resolver.failed)
+  const via = $derived(resolver.via)
+  const result = $derived(health.result)
+  let saving = $state(false)
   let auto = $state(true),
-    network = $state(true),
-    via = $state<string | null | undefined>()
+    network = $state(true)
+  let applyButton = $state<HTMLButtonElement>()
+  let networkOption = $state<HTMLDivElement>()
+  let guide = $state<HTMLDivElement>()
   const connect = $derived(ui.filter === 'connect')
   const busy = $derived(saving || checking)
   const maintenanceLabel = $derived.by((): MessageKey => {
+    if (error) return 'diagnosis.reviewAuto'
     if (!info) return 'diagnosis.wait'
     if (info.updating) return 'diagnosis.updating'
     if (changed) return 'diagnosis.unsaved'
@@ -71,8 +86,8 @@
       {
         icon: Cable,
         title: t('diagnosis.resolve'),
-        value: enabled && r.audit.readOnly ? t('diagnosis.protected') : t(stateLabels[r.audit.state]),
-        ok: enabled ? r.audit.readOnly : r.updating && r.audit.state === 'original' && !r.audit.readOnly,
+        value: result.rows.resolve ? issueTitle(result.rows.resolve) : t('diagnosis.protected'),
+        ok: !result.rows.resolve,
       },
       {
         icon: ShieldCheck,
@@ -80,21 +95,25 @@
         value: [r.originalVersion, t(r.audit.verified ? 'diagnosis.verified' : 'diagnosis.failed')]
           .filter(Boolean)
           .join(' · '),
-        ok: r.audit.verified,
+        ok: !result.rows.backup,
       },
       {
         icon: Gamepad2,
         title: t('diagnosis.game'),
         value: t(
           r.blocker === 'game'
-            ? 'diagnosis.running'
+            ? result.rows.game
+              ? 'health.waitGame'
+              : enabled
+                ? 'health.playing'
+                : 'diagnosis.running'
             : r.blocker === 'legacy'
               ? 'bridge.legacy'
               : r.blocker
                 ? 'diagnosis.failed'
                 : 'diagnosis.idle',
         ),
-        ok: !r.blocker,
+        ok: !result.rows.game,
       },
       {
         icon: HardDrive,
@@ -103,22 +122,24 @@
           s.port && r.direct
             ? '127.0.0.1:' + s.port + ' · ' + t('diagnosis.local')
             : t(s.port ? 'diagnosis.localPolicy' : 'service.down'),
-        ok: !!s.port && r.direct,
+        ok: !result.rows.play,
       },
       {
         icon: Globe,
         title: t('diagnosis.alias'),
         value: alias,
-        ok: r.hosts === 'local' && r.aliasDirect,
+        ok: !result.rows.alias,
       },
       {
         icon: Download,
         title: t('diagnosis.upstream'),
-        value:
-          via === undefined
+        value: resolver.routing
+          ? t('health.checking')
+          : via === undefined
             ? t('diagnosis.failed')
             : (s.prefs.proxy === 'system' ? t('proxy.system') + ' · ' : '') + (via ?? t('proxy.direct')),
-        ok: via !== undefined,
+        ok: !result.rows.upstream && !resolver.routing,
+        waiting: resolver.routing,
       },
     ]
   })
@@ -167,54 +188,83 @@
     auto = info.auto
     network = info.network
   }
-  async function check(reset = false) {
-    if (checking) return
-    checking = true
-    error = false
-    try {
-      const [r, route] = await Promise.all([
-        api.connectionReport(),
-        api.route($state.snapshot(s.prefs)).catch(() => undefined),
-      ])
-      if (!info || reset || (!edited && !draft())) {
-        auto = r.auto || (!reset && !r.updating && connect && !r.network)
-        network = r.network
-        const pending = !reset && !r.updating && draft()
-        if (pending) {
-          auto = pending.auto
-          network = pending.network
-        }
-      }
-      info = r
-      resolver.info = r.audit
-      via = route?.via
-    } catch {
-      error = true
-    } finally {
-      checking = false
+  function sync(reset = false) {
+    if (!info) return
+    auto = info.auto || (!reset && !info.updating && connect && !info.network)
+    network = info.network
+    const pending = !reset && !info.updating && draft()
+    if (pending) {
+      auto = pending.auto
+      network = pending.network
     }
   }
-  onMount(() => {
-    void check()
-    let previousStamp = s.bridgeStamp
-    const timer = setInterval(async () => {
-      if (busy || document.hidden || !info) return
-      const previous = info
-      const blocker = await api.bridgeBlocker().catch(() => 'unavailable' as const)
-      if (
-        !busy &&
-        previous === info &&
-        (s.bridgeStamp !== previousStamp ||
-          blocker !== info.blocker ||
-          resolver.info?.state !== info.audit.state ||
-          resolver.info?.readOnly !== info.audit.readOnly)
-      ) {
-        previousStamp = s.bridgeStamp
-        void check()
-      }
-    }, 2000)
-    return () => clearInterval(timer)
+  $effect(() => {
+    if (info && !edited) untrack(() => sync())
   })
+  onMount(() => {
+    if (!checking) void inspectResolver()
+    void updateCodecs()
+  })
+
+  const actions = {
+    check: 'diagnosis.refresh',
+    connect: 'health.review',
+    network: 'health.setup',
+    proxy: 'health.proxySettings',
+    port: 'health.portSettings',
+    help: 'health.help',
+    codecs: 'codecs.check',
+  } as const
+  async function repair(issue: Issue) {
+    switch (issue.action) {
+      case 'proxy':
+      case 'port':
+        go('settings', '', issue.action)
+        return
+      case 'help':
+        if (issue.codec) await codecHelp(issue.codec)
+        return
+      case 'codecs':
+        void updateCodecs('check')
+        return
+      case 'network':
+      case 'connect': {
+        // Review existing controls first. Only Apply may commit a draft,
+        // change the resolver or request elevation for a hosts entry.
+        if (info?.blocker) {
+          const hint =
+            result.rows.game?.hint ?? (info.updating ? 'diagnosis.updateRunning' : 'health.gameSettings')
+          toast(t(hint), false, undefined, true)
+          return
+        }
+        if (info?.updating && issue.action === 'network') {
+          toast(t('diagnosis.updateWait'), false, undefined, true)
+          return
+        }
+        const target =
+          issue.action === 'network' && !network ? networkOption?.querySelector('button') : applyButton
+        if (target && !target.disabled) {
+          target.focus({ preventScroll: true })
+          target.scrollIntoView({ block: 'center' })
+        } else {
+          toast(
+            t(result.rows.backup?.hint ?? result.rows.alias?.hint ?? 'health.retry'),
+            false,
+            undefined,
+            true,
+          )
+        }
+        return
+      }
+      case 'check':
+        void inspectResolver()
+    }
+  }
+  function focusGuide() {
+    guide?.querySelector('button')?.focus({ preventScroll: true })
+    guide?.scrollIntoView({ block: 'nearest' })
+  }
+
   async function submit() {
     if (!canConnect || busy) return
     saving = true
@@ -224,14 +274,14 @@
       remember(false)
       edited = false
     } else if (changed) remember(true)
-    await check(ok)
+    if (ok) sync(true)
     saving = false
   }
   function beginUpdate() {
     confirm(t('diagnosis.update'), t('diagnosis.updateHint'), t('diagnosis.startUpdate'), async () => {
       saving = true
       await changeResolver('update')
-      await check(true)
+      sync(true)
       saving = false
     })
   }
@@ -243,7 +293,7 @@
         remember(false)
         edited = false
       }
-      await check(true)
+      sync(true)
       saving = false
     })
   }
@@ -256,143 +306,207 @@
       <strong class:good={maintenanceLabel === 'diagnosis.autoOn'}
         ><FolderCheck />{t(maintenanceLabel)}</strong
       >
-      <button
-        class="link row"
-        disabled={busy}
-        onclick={() => {
-          void check()
-          codecs.recheck()
-        }}><RefreshCw class={checking ? 'spin' : ''} />{t('diagnosis.refresh')}</button
+      <button class="link row" disabled={busy} onclick={recheck}
+        ><RefreshCw class={checking ? 'spin' : ''} />{t('diagnosis.refresh')}</button
       >
     </div>
   </div>
-  {#if error}<p role="alert">{t('bridge.checkFailed')}</p>{/if}
-  {#if info}
-    <div class="columns">
+  <div class="health spread" data-level={result.level} role="status">
+    {#if health.checking}<LoaderCircle class="spin" />
+    {:else if result.level === 'ready'}<CircleCheck />
+    {:else if result.level === 'limited'}<TriangleAlert />
+    {:else}<CircleAlert />{/if}
+    <div class="grow">
+      <strong>{health.summary}</strong>
+      {#if result.level === 'repair'}<small>{t('health.message')}</small>
+      {:else if result.level === 'limited'}<small>{t('health.partial')}</small>{/if}
+    </div>
+    {#if !health.checking && result.issues.length}
+      <button class="primary mini" onclick={focusGuide}
+        >{t(result.required.length ? 'health.fix' : 'health.view')}</button
+      >
+    {/if}
+  </div>
+  <div class="columns">
+    {#if info && !error}
       <div>
         <dl>
           {#each status as row}
             {@const Icon = row.icon}
             <div class="spread">
               <dt><Icon />{row.title}</dt>
-              <dd class:good={row.ok} class:warn={!row.ok}>
-                {row.value}{#if row.ok}<Check />{:else}<CircleAlert />{/if}
+              <dd class:good={row.ok} class:error={!row.ok && !row.waiting}>
+                {row.value}{#if row.ok}<Check />{:else if !row.waiting}<CircleAlert />{/if}
               </dd>
             </div>
           {/each}
         </dl>
         <small>{t('diagnosis.upstreamHint')}</small>
-        {#if info.updating && !info.needsApproval && info.audit.verified && current === 'original' && (!info.blocker || info.blocker === 'game')}
-          <p role="status">
-            {t(
-              info.blocker === 'game' || info.sawGame
-                ? 'diagnosis.updateRunning'
-                : 'diagnosis.updateWait',
-            )}
-          </p>
-        {:else if info.blocker}
-          <p class="warn">
-            {t(
-              info.blocker === 'game' &&
-                (current === 'original' || current === 'missing') &&
-                info.auto &&
-                !info.needsApproval
-                ? 'diagnosis.pending'
-                : info.blocker === 'game'
-                  ? 'bridge.gameRunning'
-                  : info.blocker === 'legacy'
-                    ? 'bridge.legacyRunning'
-                    : 'bridge.checkFailed',
-            )}
-          </p>
-        {:else if info.needsApproval}<p class="warn">{t('diagnosis.approval')}</p>
-        {:else if !enabled}<p>
-            {t(
-              info.audit.verified
-                ? 'diagnosis.confirm'
-                : current === 'missing'
-                  ? 'bridge.firstRun'
-                  : 'bridge.unverified',
-            )}
-          </p>{/if}
-        {#if info.otherInstall}<p class="warn">{t('diagnosis.otherInstall')}</p>{/if}
-      </div>
-      <div class="controls">
-        {#if !info.updating}
-          {#if changed}<small>{t('diagnosis.draft')}</small>{/if}
-          <div class="option spread">
-            <div>
-              {t('diagnosis.auto')}
-              <small>{t('diagnosis.autoHint')}</small>
-              <small class:caution={!auto}>{t('diagnosis.autoOff')}</small>
-            </div>
-            <Toggle
-              label={t('diagnosis.auto')}
-              value={auto}
-              disabled={busy}
-              change={(v) => toggle('auto', v)}
-            />
-          </div>
-          <div class="option spread">
-            <div>
-              {t('diagnosis.network')}
-              <small
-                >{t('diagnosis.networkHint')}
-                {t(
-                  info.hosts === 'missing'
-                    ? 'diagnosis.uac'
-                    : info.managed
-                      ? 'diagnosis.owned'
-                      : info.hosts === 'conflict' || info.hosts === 'unavailable'
-                        ? 'diagnosis.hostError'
-                        : 'diagnosis.existing',
-                )}</small
-              >
-              {#if network}<small>{t('diagnosis.scope')}</small>{:else if info.cleanup}<small
-                  >{t('diagnosis.remove')}</small
-                >{/if}
-              <small class:caution={!network}>{t('diagnosis.networkOff')}</small>
-            </div>
-            <Toggle
-              label={t('diagnosis.network')}
-              value={network}
-              disabled={busy}
-              change={(v) => toggle('network', v)}
-            />
-          </div>
+        {#if !enabled && info.audit.verified && !info.updating}
+          <p>{t('diagnosis.confirm')}</p>
         {/if}
-        <div class="modal-actions">
-          {#if canRestore}<button
-              class="link restore"
-              disabled={busy || !!info.blocker}
-              onclick={restore}>{t('bridge.restore')}</button
-            >{/if}
-          {#if !info.updating && (enabled || current === 'disconnected') && info.audit.verified}
-            <button
-              class="link"
-              disabled={busy || !!info.blocker || !!changed || error}
-              onclick={beginUpdate}>{t('diagnosis.update')}</button
-            >
-          {/if}
-          {#if changed}<button class="soft" disabled={busy} onclick={cancel}>{t('common.cancel')}</button
-            >{/if}
-          <button class="primary" disabled={!canConnect || busy || error} onclick={() => submit()}
-            >{t(saving ? 'bridge.checking' : label)}</button
-          >
-        </div>
       </div>
+    {:else if error}
+      <p role="alert">{t('health.report')}</p>
+    {:else}
+      <p>{t('diagnosis.wait')}</p>
+    {/if}
+    <div>
+      {#if !health.checking && result.issues.length}
+        <div class="guide" bind:this={guide}>
+          <div class="spread">
+            <h2>{t('health.guide')}</h2>
+            {#if info && !error && decoders.report && !decoders.report.running}
+              <span class="sub">{t('health.core', { count: 8 - result.required.length })}</span>
+            {/if}
+          </div>
+          {#each result.issues as issue (issue.id)}
+            <article>
+              <div class="spread">
+                <b>{issueTitle(issue)}</b>
+                <button
+                  class="link"
+                  disabled={busy || (issue.action === 'codecs' && decoders.report?.running)}
+                  aria-label={t(actions[issue.action]) + ' · ' + issueTitle(issue)}
+                  onclick={() => repair(issue)}
+                  >{t(actions[issue.action])} <span aria-hidden="true">›</span></button
+                >
+              </div>
+              <small>{t(issue.hint)}</small>
+            </article>
+          {/each}
+        </div>
+      {/if}
+      {#if info}
+        <div class="controls">
+          {#if !info.updating}
+            {#if changed}<small>{t('diagnosis.draft')}</small>{/if}
+            <div class="option spread">
+              <div>
+                {t('diagnosis.auto')}
+                <small>{t('diagnosis.autoHint')}</small>
+                <small class:caution={!auto}>{t('diagnosis.autoOff')}</small>
+              </div>
+              <Toggle
+                label={t('diagnosis.auto')}
+                value={auto}
+                disabled={busy}
+                change={(v) => toggle('auto', v)}
+              />
+            </div>
+            <div class="option spread" bind:this={networkOption}>
+              <div>
+                {t('diagnosis.network')}
+                <small
+                  >{t('diagnosis.networkHint')}
+                  {t(
+                    info.hosts === 'missing'
+                      ? 'diagnosis.uac'
+                      : info.managed
+                        ? 'diagnosis.owned'
+                        : info.hosts === 'conflict' || info.hosts === 'unavailable'
+                          ? 'diagnosis.hostError'
+                          : 'diagnosis.existing',
+                  )}</small
+                >
+                {#if network}<small>{t('diagnosis.scope')}</small>{:else if info.cleanup}<small
+                    >{t('diagnosis.remove')}</small
+                  >{/if}
+                <small class:caution={!network}>{t('diagnosis.networkOff')}</small>
+              </div>
+              <Toggle
+                label={t('diagnosis.network')}
+                value={network}
+                disabled={busy}
+                change={(v) => toggle('network', v)}
+              />
+            </div>
+          {/if}
+          <div class="modal-actions">
+            {#if canRestore}<button
+                class="link restore"
+                disabled={busy || !!info.blocker}
+                onclick={restore}>{t('bridge.restore')}</button
+              >{/if}
+            {#if !info.updating && (enabled || current === 'disconnected') && info.audit.verified}
+              <button
+                class="link"
+                disabled={busy || !!info.blocker || !!changed || error}
+                onclick={beginUpdate}>{t('diagnosis.update')}</button
+              >
+            {/if}
+            {#if changed}<button class="soft" disabled={busy} onclick={cancel}
+                >{t('common.cancel')}</button
+              >{/if}
+            <button
+              bind:this={applyButton}
+              class="primary"
+              disabled={!canConnect || busy || error}
+              onclick={() => submit()}>{t(saving ? 'bridge.checking' : label)}</button
+            >
+          </div>
+        </div>
+      {/if}
     </div>
-  {/if}
-  <CodecDiagnostics bind:this={codecs} />
+  </div>
+  <CodecDiagnostics />
 </section>
 
 <style>
+  .health {
+    --tone: var(--sub);
+    padding: 12px 16px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--tone) 6%, var(--paper));
+    border: 1px solid color-mix(in srgb, var(--tone) 24%, var(--paper));
+    color: var(--tone);
+    gap: 12px;
+  }
+  .health[data-level='ready'] {
+    --tone: var(--connected);
+  }
+  .health[data-level='limited'] {
+    --tone: var(--attention);
+  }
+  .health[data-level='repair'] {
+    --tone: var(--danger);
+  }
+  .health :global(svg.lucide) {
+    width: 21px;
+    height: 21px;
+  }
+  .health small {
+    color: var(--ink);
+    margin-top: 2px;
+  }
+  .guide {
+    font-size: 13px;
+    border-bottom: 1px solid var(--line);
+  }
+  .guide h2 {
+    font-size: 15px;
+  }
+  .guide article {
+    padding: 11px 0;
+  }
+  .guide article + article {
+    border-top: 1px solid var(--line);
+  }
+  .guide .spread {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .guide button:focus,
+  .controls button.primary:focus,
+  .option :global(button:focus) {
+    outline: 2px solid var(--blue);
+    outline-offset: 3px;
+  }
   .columns {
     display: grid;
     grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
     gap: clamp(22px, 3vw, 52px);
-    border-top: 1px solid var(--line);
-    padding-block: 24px;
+    padding-block: 19px;
   }
   @media (max-width: 980px) {
     .columns {
@@ -418,7 +532,7 @@
     height: 16px;
     flex-shrink: 0;
   }
-  .tools :global(.spin) {
+  section :global(.spin) {
     animation: spin 1s linear infinite;
   }
   @keyframes spin {
@@ -453,9 +567,6 @@
   }
   .good {
     color: var(--connected);
-  }
-  .warn {
-    color: var(--attention);
   }
   p {
     margin: 12px 0 0;
